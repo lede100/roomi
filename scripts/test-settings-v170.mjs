@@ -164,6 +164,17 @@ function capacitorFixture() {
   window.__advanceClock = ms => { window.__cap.clockOffset += ms; };
 }
 
+function keyboardViewportFixture() {
+  const viewport = new EventTarget();
+  let height = window.innerHeight;
+  Object.defineProperties(viewport, {
+    height: { get: () => height }, width: { get: () => window.innerWidth },
+    offsetTop: { value: 0 }, offsetLeft: { value: 0 }, scale: { value: 1 }
+  });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  window.__setKeyboardHeight = value => { height = value; viewport.dispatchEvent(new Event('resize')); };
+}
+
 function audioFixture() {
   window.__audioPlays = 0;
   window.__audioUrlsCreated = [];
@@ -330,6 +341,95 @@ await runCase('v2.0.3 provider defaults, initial tab and focusKey priority', {
   }
 });
 
+await runCase('settings keyboard viewport stays anchored and scrolls only the form', {
+  fixtures: [keyboardViewportFixture],
+  scope: '真实设置交互，受控 visualViewport 缩小及布局视口 resize；模拟键盘几何，不代表真实 Android 输入法验证'
+}, async page => {
+  await openSettings(page);
+  await page.locator('#settingsModal .modal-sheet').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const geometry = () => page.evaluate(() => {
+    const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; };
+    const active = document.activeElement;
+    const input = /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName || '') ? active.getBoundingClientRect() : null;
+    const body = document.querySelector('#settingsModal .settings-scroll-body');
+    return { sheet: rect('#settingsModal .modal-sheet'), header: rect('.header'),
+      body: rect('#settingsModal .settings-scroll-body'), footer: rect('#saveSettingsRow'),
+      scroll: { top: body.scrollTop, height: body.scrollHeight, client: body.clientHeight },
+      input: input && { top: input.top, bottom: input.bottom }, active: active?.id || '',
+      outerScroll: [window.scrollY, document.getElementById('appShell').scrollTop, document.getElementById('settingsModal').scrollTop] };
+  });
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const initial = await geometry();
+
+  const waitScrollIdle = () => page.evaluate(() => new Promise(resolve => {
+    const body = document.querySelector('#settingsModal .settings-scroll-body');
+    const started = performance.now();
+    let stable = 0, last = body.scrollTop;
+    setTimeout(function tick() {
+      if (Math.abs(body.scrollTop - last) < 0.5) stable++; else stable = 0;
+      last = body.scrollTop;
+      if (stable >= 5 || performance.now() - started > 1500) resolve();
+      else requestAnimationFrame(tick);
+    }, 320);
+  }));
+  const focusField = async (selector, height) => {
+    if (height) await page.evaluate(value => window.__setKeyboardHeight(value), height);
+    await page.locator(selector).click();
+    await waitScrollIdle();
+    await settle();
+  };
+  const check = async (height, pinned = true) => {
+    const current = await geometry();
+    assert(current.sheet.top >= -1, `设置顶部不得被顶出屏幕：${JSON.stringify(current)}`);
+    if (pinned) assert(Math.abs(current.sheet.top - initial.sheet.top) <= 2, `键盘开合保持设置顶部位置：${JSON.stringify(current)}`);
+    assert(Math.abs(current.header.top - initial.header.top) <= 2, '背景顶栏不随表单上移');
+    assert(current.sheet.bottom <= height + 1 && current.footer.bottom <= height + 1, '弹层与保存按钮不被键盘遮住');
+    assert(current.body.height >= 60, '标题和保存区之间保留可滚动表单');
+    if (current.input) assert(current.input.top >= current.body.top - 1 && current.input.bottom <= current.body.bottom + 1, `当前输入框应在内部可视区：${JSON.stringify(current)}`);
+    assert.deepEqual(current.outerScroll, [0, 0, 0], '只允许表单内部滚动');
+    assert.equal(await page.locator('#cfgModel').inputValue(), 'keyboard-draft', '视口变化不清空草稿');
+  };
+
+  await page.locator('#cfgModel').fill('keyboard-draft');
+  for (const height of [500, 460, 520]) {
+    await focusField('#cfgBaseUrl', height);
+    await check(height);
+  }
+  await focusField('#cfgApiKey', 460);
+  await check(460);
+
+  await page.evaluate(() => window.__setKeyboardHeight(844));
+  await page.waitForTimeout(80);
+  await settle();
+  const restored = await geometry();
+  assert(Math.abs(restored.sheet.height - initial.sheet.height) <= 2, '收起键盘恢复原弹层高度');
+  assert(Math.abs(restored.sheet.top - initial.sheet.top) <= 2, '收起键盘恢复原顶部位置');
+
+  // 布局视口本身缩小（例如 adjustResize 生效）同样保持顶部并只压缩面板。
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.waitForTimeout(80);
+  await focusField('#cfgApiKey');
+  await check(500);
+
+  await page.evaluate(() => window.__setKeyboardHeight(320));
+  await page.waitForTimeout(80);
+  await settle();
+  const tiny = await geometry();
+  assert(tiny.sheet.top >= -1 && tiny.body.height >= 60, `极低可用高度仍保留可滚表单：${JSON.stringify(tiny)}`);
+  assert(tiny.outerScroll.every(value => value === 0), '极低高度也不滚动整页');
+
+  await page.evaluate(() => window.__setKeyboardHeight(500));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(80);
+  await settle();
+  await page.locator('#closeSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#settingsModal .modal-sheet').evaluate(el => el.style.getPropertyValue('--settings-sheet-height')), '', '关闭设置清除键盘高度覆盖');
+  await openSettings(page);
+  await page.locator('#settingsModal .modal-sheet').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  assert(Math.abs((await geometry()).sheet.top - initial.sheet.top) <= 2, '再次打开不沿用旧键盘布局');
+});
+
 await runCase('optional settings labels preserve defaults and chat submission', {
   scope: '真实设置标签、引导文案、保存和重载；对话配置使用本地 HTTP fixture，不调用外部模型'
 }, async page => {
@@ -362,7 +462,9 @@ await runCase('optional settings labels preserve defaults and chat submission', 
   await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
   assert.deepEqual(await readOptional(), defaults, '不填写可选设置也能保存，默认值不变');
   await openSettings(page);
-  await configureChat(page, localA('/optional/v1'), 'optional-fixture-key', 'fixture-chat-model');
+  // 本地 /models 桩只返回 fixture-image-model：用同一 id，自动检测与手填结果一致，避免竞态。
+  const chatModel = 'fixture-image-model';
+  await configureChat(page, localA('/optional/v1'), 'optional-fixture-key', chatModel);
   await page.locator('#saveSettingsBtn').click();
   await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
   await page.reload({ waitUntil: 'load' });
@@ -373,14 +475,14 @@ await runCase('optional settings labels preserve defaults and chat submission', 
     const { baseUrl, apiKey, model } = runtime.state.settings;
     return { baseUrl, apiKey, model };
   });
-  assert.deepEqual(stored, { baseUrl: localA('/optional/v1'), apiKey: 'optional-fixture-key', model: 'fixture-chat-model' });
+  assert.deepEqual(stored, { baseUrl: localA('/optional/v1'), apiKey: 'optional-fixture-key', model: chatModel });
   const response = page.waitForResponse(r => r.url() === localA('/optional/v1/chat/completions'));
   await page.locator('#chatInput').fill('只配对话即可开始');
   await page.locator('#sendBtn').click();
   await response;
   await page.waitForFunction(async () => !(await import('/js/state.js')).runtime.isBusy);
   assert(requests.some(r => r.path === '/optional/v1/chat/completions'
-    && r.authorization === 'Bearer optional-fixture-key' && JSON.parse(r.body).model === 'fixture-chat-model'));
+    && r.authorization === 'Bearer optional-fixture-key' && JSON.parse(r.body).model === chatModel));
 });
 
 await runCase('widget more menu interactions preserve frames and state', {
@@ -462,7 +564,7 @@ await runCase('widget more menu interactions preserve frames and state', {
   await openMore(todo);
   assert.equal(await todo.locator('[data-act="up"]').isVisible(), false, '上移后的首卡隐藏上移');
   await more(todo).click();
-  // 上移可能重排 iframe；仅把随后显式刷新的文档作为观察对象。
+  // 上移会重建这一张卡；新文档应直接呈现已保存条目，而不是创建时的旧快照。
   await todoFrame.locator('#list').getByText('菜单状态哨兵').waitFor();
   const reloadFrame = await (await todo.locator('iframe').elementHandle()).contentFrame();
   await reloadFrame.evaluate(() => { window.__reloadSentinel = 'before-reload'; });

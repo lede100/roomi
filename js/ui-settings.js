@@ -242,7 +242,9 @@ export function initSettingsUI() {
     const chosenTab = defaultTab || (String(runtime.state.settings.apiKey || '').trim() && String(runtime.state.settings.model || '').trim() ? 'data' : 'model');
     switchSettingsTab(chosenTab);
     resetSettingsScroll();
+    settingsModal.querySelector('.modal-sheet')?.style.removeProperty('--settings-sheet-height');
     settingsModal.classList.add('show');
+    ui.syncSettingsSheetViewport?.();
     ctx.fns.bumpCharEditEpoch?.();
     if (focusKey && chosenTab === 'model') {
       setTimeout(() => {
@@ -424,6 +426,7 @@ export function initSettingsUI() {
       document.activeElement?.blur?.();
     }
     settingsModal.classList.remove('show');
+    settingsModal.querySelector('.modal-sheet')?.style.removeProperty('--settings-sheet-height');
     applyTypographyAndWallpaperVars();
     const shell = document.getElementById('appShell');
     if (shell) {

@@ -58,15 +58,38 @@ function isKeyboardLikelyOpen() {
 }
 
 let viewportSettleTimer = 0;
+let lastLayoutHeight = window.innerHeight;
 function scheduleViewportSettle() {
   clearTimeout(viewportSettleTimer);
   viewportSettleTimer = setTimeout(() => { syncViewportHeight(); }, 400);
 }
 
+// 软键盘或布局视口收缩时，设置面板保持原顶部位置、只压缩自身高度，让内部表单滚动，
+// 避免 82dvh 面板底对齐后把标题与页签顶出屏幕。
+function syncSettingsSheetViewport(shrunk) {
+  const modal = document.getElementById('settingsModal');
+  const sheet = modal?.querySelector('.modal-sheet');
+  if (!sheet) return;
+  if (shrunk === undefined) shrunk = isKeyboardLikelyOpen() || window.innerHeight < lastLayoutHeight - 40;
+  if (window.innerWidth >= 520 || !modal.classList.contains('show') || !shrunk) {
+    sheet.style.removeProperty('--settings-sheet-height');
+    return;
+  }
+  const available = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight);
+  const topPad = Math.round(Math.min(lastLayoutHeight * 0.18, Math.max(0, available - 280)));
+  sheet.style.setProperty('--settings-sheet-height', `${Math.round(available - topPad)}px`);
+}
+
 function syncViewportHeight() {
+  if (window.innerWidth < 520) {
+    const shrunk = isKeyboardLikelyOpen() || window.innerHeight < lastLayoutHeight - 40;
+    if (!shrunk) lastLayoutHeight = window.innerHeight;
+    syncSettingsSheetViewport(shrunk);
+  }
   if (window.innerWidth >= 520) {
     // v1.4.3：横屏（或平板）不接管高度，但必须清掉竖屏/键盘态遗留的内联 --app-height，
     // 否则 #app 会按竖屏那个偏小的值撑高，横屏下出现溢出或底部留白。
+    syncSettingsSheetViewport(false);
     document.documentElement.style.removeProperty('--app-height');
     resetAppShellScroll();
     return;
@@ -728,7 +751,7 @@ async function maybeTriggerProactiveGreeting() {
   }
 }
 
-registerUI({ switchPage, syncDailyNotifications, isPrivacyLocked });
+registerUI({ switchPage, syncDailyNotifications, isPrivacyLocked, syncSettingsSheetViewport });
 
 function checkInterruptedReply() {
   if (isPrivacyLocked() || privacyLockOverlay.classList.contains('show')) return;

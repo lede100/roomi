@@ -126,7 +126,8 @@ export function renderWidgets(forceReloadIds = null) {
           const [item] = st.widgets.splice(curIdx, 1);
           st.widgets.splice(curIdx - 1, 0, item);
           scheduleSave();
-          renderWidgets();
+          // 搬动 iframe 会按旧文档重载并丢失实时界面；只重建这一张卡，直接用当前保存状态。
+          renderWidgets(new Set([w.id]));
         }
       };
       card.querySelector('[data-act="code"]').onclick = () => {

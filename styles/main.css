@@ -3063,7 +3063,7 @@ body.font-serif { --roomi-font-family: 'RoomiSerif', 'Source Han Serif SC', 'Son
 .mini-btn > svg { width: 16px; height: 16px; vertical-align: -3px; }
 button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
-#settingsModal .modal-sheet { height: 82dvh; max-height: 82dvh; min-height: 0; }
+#settingsModal .modal-sheet { height: var(--settings-sheet-height, 82dvh); max-height: var(--settings-sheet-height, 82dvh); min-height: 0; }
 #settingsModal .settings-scroll-body { scrollbar-gutter: stable; }
 .settings-intro { margin: 0 0 14px; color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .optional-label { display: inline-block; margin-left: 3px; padding: 1px 5px; border-radius: 5px; background: var(--surface-muted); color: var(--text-muted); font-size: 10px; font-weight: 400; line-height: 1.5; vertical-align: middle; white-space: nowrap; }

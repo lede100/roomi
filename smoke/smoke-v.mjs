@@ -1065,7 +1065,8 @@ section('Stage B1 v2 两 Tab 与独立主页 DOM 契约');
   }
   for (const id of ['providerPicker', 'modelSubTabBar', 'ttsProviderPicker', 'cfgImgReuseChatKey']) assert(paneOf(id) === 'model', '#' + id + ' 在模型页');
   for (const id of ['exportDataBtn', 'cfgAutoBackup', 'accAppearance', 'accInteraction']) assert(paneOf(id) === 'data', '#' + id + ' 在数据页');
-  assert(/height:\s*82dvh/.test(css), '全局设置固定 82dvh 高度');
+  assert(/height:\s*var\(--settings-sheet-height,\s*82dvh\)/.test(css) && /max-height:\s*var\(--settings-sheet-height,\s*82dvh\)/.test(css),
+    '全局设置默认 82dvh 高度，并可按键盘可视高度压缩');
   assert(/\.settings-scroll-body\s*\{[\s\S]{0,200}overscroll-behavior-y:\s*contain/.test(css), '保留设置内层滚动隔离');
 }
 
