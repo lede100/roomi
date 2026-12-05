@@ -1,0 +1,42 @@
+{
+  "name": "roomi",
+  "version": "2.0.2",
+  "private": true,
+  "description": "Roomi - AI Companion Chat & Sandboxed Widget Space",
+  "scripts": {
+    "cap:sync": "npx cap sync android",
+    "test": "node smoke/smoke-v.mjs",
+    "test:dom": "node scripts/check-dom-ids.mjs",
+    "test:browser": "node scripts/browser-smoke.mjs",
+    "test:episodes": "node scripts/test-episodes.mjs",
+    "test:budget": "node scripts/test-context-budget.mjs",
+    "test:fixes": "node scripts/test-fixes-142.mjs",
+    "test:v151": "node scripts/test-v151.mjs",
+    "test:v152": "node scripts/test-v152.mjs",
+    "test:v170-storage": "node scripts/test-storage-v170.mjs",
+    "test:v170-settings": "node scripts/test-settings-v170.mjs",
+    "test:v170-lifecycle": "node scripts/test-lifecycle-v170.mjs",
+    "test:v170-network": "node scripts/test-network-v170.mjs",
+    "test:v2-workspace": "node scripts/test-workspace-v2.mjs",
+    "test:v2-tools": "node scripts/test-tools-curator-v2.mjs",
+    "test:v2-images": "node scripts/test-image-v2.mjs",
+    "test:modules": "node --experimental-vm-modules scripts/check-modules.mjs",
+    "test:v170-network:node": "node scripts/test-network-v170.mjs --node-only",
+    "test:node": "npm run test:modules && npm run test && npm run test:dom && npm run test:episodes && npm run test:budget && npm run test:fixes && npm run test:v151 && npm run test:v152 && npm run test:v170-network:node && npm run test:v2-workspace && npm run test:v2-tools && npm run test:v2-images",
+    "test:all": "npm run test && npm run test:dom && npm run test:episodes && npm run test:budget && npm run test:fixes && npm run test:v151 && npm run test:v152 && npm run test:v170-storage && npm run test:v170-settings && npm run test:v170-lifecycle && npm run test:v170-network && npm run test:v2-workspace && npm run test:v2-tools && npm run test:v2-images && npm run test:browser"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/browser": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "playwright-core": "^1.65.1"
+  }
+}

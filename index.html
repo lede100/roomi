@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta http-equiv="Content-Security-Policy" content="frame-src 'self' data: blob: about:" />
+<title>Roomi · 伴侣空间</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23d97757'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='32' fill='%23fff' font-family='sans-serif' font-weight='700'%3ER%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./styles/main.css" />
+<script defer src="./vendor/fflate.min.js"></script>
+<script defer src="./vendor/mammoth.browser.min.js"></script>
+</head>
+<body>
+<div class="boot-cover" id="bootCover" aria-hidden="true">
+  <div class="boot-cover-mark">ROOMI</div>
+  <div class="boot-cover-bar"><span></span></div>
+</div>
+<div class="app-shell" id="appShell">
+  <!-- Header -->
+  <header class="header">
+    <div class="header-top">
+      <div class="companion-info">
+        <button type="button" class="companion-switcher" id="companionSwitcherBtn" title="点击切换伴侣">
+          <div class="avatar" id="avatarText">澈</div>
+          <div class="companion-meta">
+            <div class="companion-name-row">
+              <span class="companion-name" id="companionNameDisplay"></span>
+              <span class="char-caret">▾</span>
+            </div>
+            <div class="companion-sub">
+              <span class="heart-pill" id="affectionDisplay">♥ 68</span>
+              <span>·</span>
+              <span id="moodDisplay">在线等你</span>
+            </div>
+          </div>
+        </button>
+        <button type="button" class="mode-badge guide" id="modeBadge" title="点击去填 API Key">去填 Key · 演示中</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:0;">
+        <button class="icon-btn" id="ambientBtn" title="白噪音与氛围音" aria-label="白噪音">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 18v-6a9 9 0 0 1 18 0v6"></path>
+            <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path>
+          </svg>
+        </button>
+        <button class="icon-btn" id="searchChatBtn" title="搜索聊天与相册" aria-label="搜索聊天与相册">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </button>
+        <button class="icon-btn" id="openSettingsBtn" title="模型与伴侣设置" aria-label="设置">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+      </div>
+    </div>
+
+    <div class="header-nav-row">
+      <div class="tabs" id="tabBar" data-active="0">
+        <div class="tab-indicator"></div>
+        <button class="tab-btn active" data-tab="0">
+          <span>对话</span>
+        </button>
+        <button class="tab-btn" data-tab="1">
+          <span id="boardTabLabel"></span>
+          <span class="tab-count" id="widgetCount"></span>
+          <span class="unread-dot" id="boardDot"></span>
+        </button>
+      </div>
+      <button type="button" class="story-toggle-pill" id="storyToggleBtn" title="开启小剧场模式（带神态动作描写）"><span data-icon="theatre"></span> 小剧场</button>
+    </div>
+  </header>
+
+  <!-- Quick Character Switcher Popover -->
+  <div class="char-quick-menu" id="charQuickMenu"></div>
+
+  <!-- Floating Reply Toast -->
+  <div class="floating-banner" id="floatingBanner">
+    <div class="floating-banner-text" id="floatingBannerText"></div>
+    <span class="floating-banner-cta">去看看 →</span>
+  </div>
+
+  <!-- Storage / Runtime Warning -->
+  <div class="warn-toast" id="warnToast">
+    <span id="warnToastText"></span>
+    <button class="mini-btn" style="color:#b91c1c" id="closeWarnBtn">✕</button>
+  </div>
+
+  <!-- Swipeable Dual Viewport -->
+  <main class="viewport" id="viewport">
+    <div class="track" id="track">
+      <!-- LEFT PANE: Chat -->
+      <section class="pane">
+        <div class="chat-bg-layer" id="chatBgLayer"></div>
+        <div class="chat-bg-veil" id="chatBgVeil"></div>
+        <div class="pane-chat-inner">
+        <div class="key-guide-banner" id="keyGuideBanner">
+          <div class="key-guide-main">
+            <span class="key-guide-step">第一步</span>
+            <span class="key-guide-text">填入 API Key 即可解锁真 AI 伴侣与造组件</span>
+          </div>
+          <div class="key-guide-actions">
+            <button type="button" class="key-guide-cta" id="keyGuideGoBtn">去填写 →</button>
+            <button type="button" class="key-guide-close" id="keyGuideCloseBtn" title="暂时收起">✕</button>
+          </div>
+        </div>
+        <div class="branch-bar" id="branchBar" style="display:none;">
+          <span class="branch-bar-label" id="branchBarLabel"><span data-icon="leaf"></span> 主线</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="mini-btn" id="openBranchModalBtn">切换分支 ▾</button>
+          </div>
+        </div>
+        <div class="group-bar" id="groupBar" style="display:none;">
+          <span class="group-bar-label" id="groupBarLabel"><span data-icon="users"></span> 小群</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="detect-btn" id="groupNextSpeakerBtn"><span data-icon="chevronRight"></span> 让下一位接话</button>
+            <button type="button" class="mini-btn" id="exitGroupBtn">返回私聊</button>
+          </div>
+        </div>
+        <div class="chat-scroll" id="chatScroll"></div>
+        <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn">↓ 回到底部</button>
+        <div class="quick-bar" id="quickBar">
+          <button class="chip" data-prompt="帮我做一个早睡监督打卡卡，我每次打卡你要夸我"><span data-icon="moon"></span> 早睡打卡卡</button>
+          <button class="chip" data-prompt="今晚不知道吃什么，给我现做一个美食决定转盘"><span data-icon="home"></span> 吃什么转盘</button>
+          <button class="chip" data-prompt="帮我做一个我们一起去旅行的倒计时组件"><span data-icon="clock"></span> 旅行倒计时</button>
+          <button class="chip" data-prompt="帮我做个心情玻璃罐，我点情绪就能往里丢一颗彩球"><span data-icon="cloud"></span> 心情玻璃罐</button>
+        </div>
+        <div class="composer-wrap">
+          <div class="sticker-drawer" id="stickerDrawer">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+              <span style="font-size:11.5px;font-weight:600;color:var(--text-2);">快捷贴纸 & 表情包</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="file" id="stickerFileInput" accept="image/*" style="display:none" />
+                <button type="button" class="detect-btn" id="addCustomStickerBtn">+ 添图作表情</button>
+                <button type="button" class="mini-btn" id="closeStickerDrawerBtn">✕</button>
+              </div>
+            </div>
+            <div class="sticker-grid" id="stickerGrid"></div>
+          </div>
+          <div class="quote-preview-bar" id="quotePreviewBar">
+            <span class="quote-preview-text" id="quotePreviewText"></span>
+            <button type="button" class="mini-btn" id="clearQuoteBtn" title="取消引用">✕</button>
+          </div>
+          <div class="file-preview-bar" id="filePreviewBar">
+            <span class="file-preview-meta" id="filePreviewMeta"><span data-icon="book"></span> 已附加文档</span>
+            <button type="button" class="mini-btn" id="clearFileBtn" title="移除文件">✕</button>
+          </div>
+          <div class="img-preview-bar" id="imgPreviewBar">
+            <img class="img-preview-thumb" id="imgPreviewThumb" alt="预览" />
+            <div class="img-preview-meta" id="imgPreviewMeta">已压缩待发送</div>
+            <button type="button" class="mini-btn" id="clearImgBtn" title="移除图片">✕</button>
+          </div>
+          <div class="multi-select-bar" id="multiSelectBar">
+            <span style="font-size:12.5px;font-weight:600;color:var(--text);" id="multiSelectCount">已选 0 条</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="mini-btn" id="cancelMultiSelectBtn">取消</button>
+              <button type="button" class="detect-btn" style="color:var(--red);border-color:rgba(239,68,68,0.35);" id="deleteMultiSelectBtn"><span data-icon="trash"></span> 删除所选</button>
+            </div>
+          </div>
+          <div class="composer" id="composerBar">
+            <input type="file" id="imgFileInput" accept="image/*" style="display:none" />
+            <input type="file" id="docFileInput" accept=".txt,.md,.json,.csv,.docx,text/plain,text/markdown" style="display:none" />
+            <div class="attach-wrap" id="attachWrap">
+              <button type="button" class="img-pick-btn" id="attachBtn" title="发送图片或文档" aria-label="发送图片或文档" aria-haspopup="menu" aria-expanded="false">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+                </svg>
+              </button>
+            </div>
+            <div class="attach-menu" id="attachMenu" role="menu" aria-label="选择发送类型">
+              <button type="button" class="attach-item" data-attach="image" role="menuitem">
+                <span class="attach-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="18" height="18" rx="4" ry="4"></rect>
+                    <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                    <polyline points="21 15 16 10 5 21"></polyline>
+                  </svg>
+                </span>
+                <span class="attach-txt">
+                  <b>发送图片</b>
+                  <i id="attachImgHint">照片会先压缩再发出</i>
+                </span>
+              </button>
+              <button type="button" class="attach-item" data-attach="doc" role="menuitem">
+                <span class="attach-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 3 14 8 19 8"></polyline>
+                    <line x1="9" y1="13" x2="15" y2="13"></line>
+                    <line x1="9" y1="17" x2="13" y2="17"></line>
+                  </svg>
+                </span>
+                <span class="attach-txt">
+                  <b>发送文档</b>
+                  <i>txt / md / csv / json / docx</i>
+                </span>
+              </button>
+            </div>
+            <button type="button" class="img-pick-btn" id="pickStickerBtn" title="贴纸表情包" aria-label="表情包">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                <line x1="15" y1="9" x2="15.01" y2="9"></line>
+              </svg>
+            </button>
+            <textarea id="chatInput" rows="1" placeholder="发消息…"></textarea>
+            <button class="send-btn" id="sendBtn" aria-label="发送">
+              <svg id="sendIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5"></line>
+                <polyline points="5 12 12 5 19 12"></polyline>
+              </svg>
+            </button>
+          </div>
+        </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: Companion Widget Board -->
+      <section class="pane pane-board">
+        <div class="board-scroll" id="boardScroll">
+          <div class="board-toolbar"><span>一起布置日常</span><button class="new-widget-btn" id="askNewWidgetBtn">+ 现做一个</button></div>
+          <div id="widgetList" class="muse-widget-list"></div>
+          <details class="board-tpl-fold"><summary>从模板快速做一个</summary><div class="board-tpl-bar" id="boardTplBar">
+            <button type="button" class="board-tpl-chip" data-board-tpl="period"><span data-icon="calendar"></span>贴心小日历</button>
+            <button type="button" class="board-tpl-chip" data-board-tpl="todo"><span data-icon="checkSquare"></span>共享小清单</button>
+            <button type="button" class="board-tpl-chip" data-board-tpl="saving"><span data-icon="heart"></span>存钱小目标</button>
+            <button type="button" class="board-tpl-chip" data-board-tpl="dice"><span data-icon="sparkles"></span>今天听谁的</button>
+          </div></details>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Global Settings · 模型 / 全局与数据 -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal-sheet">
+      <div class="settings-sticky-top">
+        <div class="modal-header">
+          <div class="modal-title">设置</div>
+          <button class="mini-btn" id="closeSettingsBtn">✕ 关闭</button>
+        </div>
+
+        <div class="set-tabs" id="setTabBar">
+          <button type="button" class="set-tab active" data-set-tab="model">模型 <span class="set-dot" id="modelCfgDot"></span></button>
+          <button type="button" class="set-tab" data-set-tab="data">全局与数据</button>
+        </div>
+      </div>
+
+      <div class="settings-scroll-body">
+
+      <!-- Tab 2: Model -->
+      <div class="set-pane active" data-set-pane="model">
+        <div class="model-subtabs" id="modelSubTabBar">
+          <button type="button" class="model-subtab active" data-model-tab="chat">对话</button>
+          <button type="button" class="model-subtab" data-model-tab="img">拍照</button>
+          <button type="button" class="model-subtab" data-model-tab="tts">语音</button>
+        </div>
+
+        <!-- 对话子屏 -->
+        <div class="model-subpane active" data-model-pane="chat">
+          <div class="field">
+            <label>接口服务商</label>
+            <div class="presets preset-scroll" id="providerPicker">
+              <button type="button" class="preset-btn" data-url="https://api.deepseek.com/v1">DeepSeek</button>
+              <button type="button" class="preset-btn" data-url="https://open.bigmodel.cn/api/paas/v4">智谱 GLM</button>
+              <button type="button" class="preset-btn" data-custom="1">自定义 / 中转</button>
+            </div>
+          </div>
+          <div class="field" id="customUrlField" style="display:none;">
+            <label>API Base URL（兼容 OpenAI 格式）</label>
+            <input id="cfgBaseUrl" type="text" placeholder="https://example.com/v1" />
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label>API Key</label>
+              <button type="button" class="about-link key-get-link" id="keyHelpLink" data-ext-url="https://platform.deepseek.com/api_keys" style="font-size:10.5px;padding:2px 8px;display:none;">获取 Key →</button>
+            </div>
+            <input id="cfgApiKey" type="password" placeholder="sk-...（留空为离线演示）" />
+            <details class="key-help" id="keyHelpBox">
+              <summary>不会申请 Key？点这里直达官方控制台</summary>
+              <div class="key-help-body">
+                去下面任意平台注册后创建 API Key，回来粘贴进来就行（新用户一般有免费额度）：
+                <div class="key-help-links">
+                  <button type="button" class="about-link" data-ext-url="https://platform.deepseek.com/api_keys">DeepSeek 控制台 →</button>
+                  <button type="button" class="about-link" data-ext-url="https://open.bigmodel.cn/usercenter/apikeys">智谱 GLM 控制台 →</button>
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label for="cfgModel">模型名称</label>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="detect-btn" id="fetchModelsBtn">检测模型</button>
+                <button type="button" class="detect-btn" id="testConnBtn">测通对话</button>
+              </div>
+            </div>
+            <input id="cfgModel" type="text" placeholder="填入 Key 后自动检测，或手动输入" autocomplete="off" />
+            <div class="model-status" id="modelStatus"></div>
+            <div class="model-list" id="modelSuggestions"></div>
+          </div>
+
+          <details class="set-accordion" id="accModelTuning">
+            <summary>
+              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">模型进阶调优</span></span>
+              <span class="acc-badge" id="accModelTuningBadge">默认思考 · 省流 · 0.78</span>
+            </summary>
+            <div class="acc-body">
+              <div class="field">
+                <div class="field-label-row">
+                  <label>思考模式</label>
+                  <button type="button" class="detect-btn" id="resetModelCompatBtn">重置兼容缓存</button>
+                </div>
+                <div class="presets" id="thinkingPicker" style="margin-bottom:4px;">
+                  <button type="button" class="preset-btn active" data-thinking="auto">跟随模型默认</button>
+                  <button type="button" class="preset-btn" data-thinking="off">关闭思考（快）</button>
+                  <button type="button" class="preset-btn" data-thinking="low">轻量思考</button>
+                  <button type="button" class="preset-btn" data-thinking="high">深度思考</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label>上下文记忆窗口</label>
+                <div class="presets" id="contextPicker" style="margin-bottom:4px;">
+                  <button type="button" class="preset-btn active" data-context="short">推荐 (2万字)</button>
+                  <button type="button" class="preset-btn" data-context="long">长窗 (12万字)</button>
+                  <button type="button" class="preset-btn" data-context="ultra">超长 (40万字)</button>
+                </div>
+                <div class="hint" style="margin-top:2px;">窗口越长，人设越容易被稀释；12 万字以上需要模型本身支持长上下文（约 8~12 万 token），否则可能报错。日常推荐档配合记忆文档与近期日志。</div>
+              </div>
+
+              <div class="field">
+                <label>说话灵动度（Temperature）</label>
+                <div class="presets" id="tempPicker" style="margin-bottom:0;">
+                  <button type="button" class="preset-btn" data-temp="calm">稳重贴人设 (0.65)</button>
+                  <button type="button" class="preset-btn active" data-temp="balanced">自然均衡 (0.78)</button>
+                  <button type="button" class="preset-btn" data-temp="vivid">灵动粘人 (0.88)</button>
+                </div>
+              </div>
+
+              <div class="field" style="margin-top:12px;">
+                <label for="cfgUtilityModel">轻量副模型（留空复用主对话模型）</label>
+                <input id="cfgUtilityModel" type="text" placeholder="例：qwen-turbo / glm-4-flash（专跑记忆提炼、图注等后台活）" autocomplete="off" />
+                <label class="toggle-row" style="margin-top:8px;margin-bottom:0;padding:7px 10px;background:var(--surface);">
+                  <span style="font-size:12.5px;">单独指定地址 / Key</span>
+                  <input id="cfgUtilityIndependent" type="checkbox" />
+                </label>
+                <div id="utilityIndepFields" style="display:none;margin-top:8px;">
+                  <input id="cfgUtilityBaseUrl" type="text" placeholder="副模型 Base URL（留空复用主地址）" style="margin-bottom:6px;" autocomplete="off" />
+                  <input id="cfgUtilityApiKey" type="password" placeholder="副模型 API Key（仅同端点时可复用主 Key）" autocomplete="new-password" />
+                </div>
+              </div>
+
+              <label class="toggle-row" style="margin-top:10px;margin-bottom:0;background:var(--surface);">
+                <span style="font-size:12.5px;">实验性：安卓端开启流式打字输出</span>
+                <input id="cfgNativeStream" type="checkbox" />
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <!-- 拍照子屏 -->
+        <div class="model-subpane" data-model-pane="img">
+          <div class="field">
+            <label>图片渠道</label>
+            <div class="presets" id="imgProviderPicker">
+              <button type="button" class="preset-btn active" data-img-provider="off">关闭</button>
+              <button type="button" class="preset-btn" data-img-provider="modelscope">魔搭</button>
+              <button type="button" class="preset-btn" data-img-provider="openai">OpenAI 兼容</button>
+            </div>
+          </div>
+
+          <div id="imgConfigFields" style="display:none;">
+            <div class="field" id="imgBaseUrlField" style="display:none;">
+              <label>生图 Base URL（留空复用对话地址）</label>
+              <input id="cfgImgBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+            </div>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">复用对话 API Key</span>
+              <input id="cfgImgReuseChatKey" type="checkbox" checked />
+            </label>
+            <div class="field">
+              <div class="field-label-row">
+                <label id="imgKeyLabel" for="cfgImgApiKey">生图 API Key</label>
+                <button type="button" class="about-link" id="msTokenHelpLink" data-ext-url="https://modelscope.cn/my/myaccesstoken" style="font-size:10.5px;padding:2px 8px;">去领魔搭 Token →</button>
+              </div>
+              <input id="cfgImgApiKey" type="password" placeholder="ms-..." />
+            </div>
+            <div class="field">
+              <div class="field-label-row">
+                <label id="imgModelLabel">生图模型</label>
+                <button type="button" class="detect-btn" id="fetchImgModelsBtn" style="display:none;">检测模型</button>
+                <button type="button" class="detect-btn" id="openMsMarketBtn" style="display:none;">逛 LoRA / 搜模型</button>
+              </div>
+              <div class="presets img-model-presets" id="imgModelPresets" style="margin-bottom:8px;">
+                <button type="button" class="preset-btn" data-img-model="Tongyi-MAI/Z-Image-Turbo">Z-Image-Turbo<span class="preset-tag">快</span></button>
+                <button type="button" class="preset-btn" data-img-model="krea/Krea-2-Turbo">Krea-2-Turbo<span class="preset-tag">质感</span></button>
+                <button type="button" class="preset-btn" data-img-model="Qwen/Qwen-Image-2.1">Qwen-Image-2.1<span class="preset-tag">可改图</span></button>
+              </div>
+              <div class="ms-custom-model-bar" id="msCustomModelBar" style="display:none;">
+                <span class="ms-custom-model-label">当前已选自定义模型/LoRA：<strong id="msCustomModelName"></strong></span>
+                <button type="button" class="text-link-btn" id="msCustomModelResetBtn">还原预设</button>
+              </div>
+              <div id="msTriggerWordField" style="display:none;margin-bottom:8px;">
+                <input id="cfgMsTriggerWord" type="text" placeholder="触发词（选填，选 LoRA 时自动带入，文生图自动前置）" autocomplete="off" />
+              </div>
+              <input id="cfgImgModel" type="text" placeholder="点右上角「检测模型」列出可选，或手动填写" autocomplete="off" />
+              <div class="model-status" id="imgModelStatus"></div>
+              <div class="model-list" id="imgModelSuggestions"></div>
+            </div>
+            <div class="field">
+              <label>默认画幅比例</label>
+              <div class="presets" id="imgSizePicker" style="margin-bottom:6px;">
+                <button type="button" class="preset-btn active" data-img-size="1152x1536">3:4 竖图</button>
+                <button type="button" class="preset-btn" data-img-size="1024x1024">1:1 方图</button>
+                <button type="button" class="preset-btn" data-img-size="1536x864">16:9 横图</button>
+                <button type="button" class="preset-btn" data-img-size="864x1536">9:16 壁纸</button>
+              </div>
+              <div class="hint" id="imgCustomSizeActiveHint" style="display:none;margin:0 0 6px;color:var(--blue);">当前正在使用自定义分辨率，点上方预设可恢复</div>
+            </div>
+            <div class="hint" id="imgHintText" style="margin-top:6px;">
+              魔搭每日约 250 魔粒免费额度；提及改图/换装会自动切 Qwen-2.1 异步生成。
+            </div>
+
+            <details class="set-accordion" id="accImgAdvanced" style="margin-top:10px;">
+              <summary>
+                <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">高级选项</span></span>
+                <span class="acc-badge" id="accImgAdvancedBadge">默认</span>
+              </summary>
+              <div class="acc-body">
+                <div class="field">
+                  <label>触发时机</label>
+                  <div class="presets" id="imgTriggerPicker" style="margin-bottom:0;">
+                    <button type="button" class="preset-btn active" data-img-trigger="asked">仅我要求时</button>
+                    <button type="button" class="preset-btn" data-img-trigger="auto">允许 TA 主动配图</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="cfgMsCustomModel">自定义魔搭模型 / LoRA ID（优先于预设）</label>
+                  <input id="cfgMsCustomModel" type="text" placeholder="手填其他魔搭模型名" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="cfgImgEditModel">改图专用模型（留空沿用生图模型）</label>
+                  <input id="cfgImgEditModel" type="text" placeholder="留空沿用当前生图模型（魔搭默认 Qwen/Qwen-Image-2.1）" autocomplete="off" />
+                  <div class="model-list" id="imgEditModelSuggestions"></div>
+                </div>
+                <div class="field">
+                  <label>生图提示词语言</label>
+                  <div class="presets" id="imgPromptLangPicker" style="margin-bottom:0;">
+                    <button type="button" class="preset-btn active" data-img-prompt-lang="auto">自动</button>
+                    <button type="button" class="preset-btn" data-img-prompt-lang="zh">中文</button>
+                    <button type="button" class="preset-btn" data-img-prompt-lang="en">英文</button>
+                  </div>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label for="cfgImgCustomSize">自定义分辨率</label>
+                  <input id="cfgImgCustomSize" type="text" placeholder="可选：手填精确分辨率，如 1280x720" autocomplete="off" />
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- 语音子屏 -->
+        <div class="model-subpane" data-model-pane="tts">
+          <div class="field">
+            <label>语音通道</label>
+            <div class="presets" id="ttsProviderPicker">
+              <button type="button" class="preset-btn active" data-tts-provider="off">关闭</button>
+              <button type="button" class="preset-btn" data-tts-provider="openai">OpenAI 兼容 TTS</button>
+            </div>
+            <div class="hint" style="margin:6px 0 0;">开启后，长按 AI 气泡可「听 TA 说」，生成微信风语音条。</div>
+          </div>
+
+          <div id="ttsConfigFields" style="display:none;">
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">复用对话地址与 Key</span>
+              <input id="cfgTtsReuseChat" type="checkbox" checked />
+            </label>
+            <div id="ttsBaseUrlField" style="display:none;">
+              <div class="field">
+                <label>TTS Base URL</label>
+                <input id="cfgTtsBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+              </div>
+              <div class="field">
+                <label>TTS API Key</label>
+                <input id="cfgTtsApiKey" type="password" placeholder="sk-..." autocomplete="new-password" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgTtsModel">TTS 模型名</label>
+              <input id="cfgTtsModel" type="text" placeholder="tts-1 / FunAudioLLM/CosyVoice2-0.5B" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="cfgTtsVoice">全局默认音色 ID</label>
+              <input id="cfgTtsVoice" type="text" placeholder="alloy / shimmer / nova（角色可单独覆盖）" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label>触发方式</label>
+              <div class="presets" id="ttsTriggerPicker">
+                <button type="button" class="preset-btn active" data-tts-auto="0">手动点击播放</button>
+                <button type="button" class="preset-btn" data-tts-auto="1">自动生成语音</button>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:4px;">
+              <button type="button" class="btn-ghost" style="flex:1;color:var(--blue);border-color:var(--blue-border);font-weight:600;" id="ttsTestBtn">试听测试</button>
+            </div>
+            <div class="model-status" id="ttsTestStatus"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Data -->
+      <div class="set-pane" data-set-pane="data">
+        <button type="button" class="muse-user-card" id="openUserMdBtn"><span data-icon="idCard"></span><span><strong>我的档案</strong><small>USER.md · 让每位伴侣更了解你</small></span><span data-icon="chevronRight"></span></button>
+        <label class="toggle-row"><span>冷启动时自动采纳记忆提案</span><input id="cfgCuratorAutoMerge" type="checkbox" /></label>
+        <details class="set-accordion data-card" id="accAppearance">
+          <summary>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">外观与阅读排版</span></span>
+            <span class="acc-badge" id="accAppearanceBadge">暖纸张</span>
+          </summary>
+          <div class="acc-body">
+            <div class="field" style="margin-bottom:8px;">
+              <label>界面风格</label>
+              <div class="presets" id="themePicker" style="margin-bottom:0;">
+                <button type="button" class="preset-btn" data-theme-choice="claude">暖纸张</button>
+                <button type="button" class="preset-btn" data-theme-choice="deepseek">清茶绿</button>
+                <button type="button" class="preset-btn" data-theme-choice="glass-light">奶油玫瑰</button>
+                <button type="button" class="preset-btn" data-theme-choice="glass-dark">暖炭夜</button>
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label for="cfgFontFamily">阅读字体</label>
+              <input type="hidden" id="cfgFontFamily" value="system" />
+              <div class="muse-segmented" data-segment-for="cfgFontFamily" role="radiogroup" aria-label="阅读字体"><button type="button" data-value="system">系统默认</button><button type="button" data-value="wenkai">霞鹜文楷</button><button type="button" data-value="serif">思源宋体</button></div>
+            </div>
+            <div class="slider-field">
+              <div class="slider-row"><span>字号</span><span id="fontSizeVal">15px</span></div>
+              <input id="cfgFontSize" type="range" min="13" max="20" step="1" value="15" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-row"><span>行距</span><span id="lineHeightVal">1.58</span></div>
+              <input id="cfgLineHeight" type="range" min="1.35" max="1.9" step="0.05" value="1.58" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-row"><span>壁纸可见度</span><span id="wallOpacityVal">42%</span></div>
+              <input id="cfgWallOpacity" type="range" min="0.1" max="0.85" step="0.05" value="0.42" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-row"><span>壁纸柔焦模糊</span><span id="wallBlurVal">0px</span></div>
+              <input id="cfgWallBlur" type="range" min="0" max="12" step="1" value="0" />
+            </div>
+            <div class="slider-field">
+              <div class="slider-row"><span>气泡不透明度</span><span id="bubbleOpacityVal">94%</span></div>
+              <input id="cfgBubbleOpacity" type="range" min="0.65" max="1" step="0.02" value="0.94" />
+            </div>
+            <label class="toggle-row" style="margin-top:6px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">发送 / 滑引 / 长按微震动反馈</span>
+              <input id="cfgHaptics" type="checkbox" checked />
+            </label>
+          </div>
+        </details>
+
+        <details class="set-accordion data-card" id="accInteraction">
+          <summary>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">互动与隐私锁</span></span>
+            <span class="acc-badge">连发 · 问候 · 锁</span>
+          </summary>
+          <div class="acc-body">
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">连发攒句：1.8 秒内连续发消息合并后再回复</span>
+              <input id="cfgDebounceSend" type="checkbox" />
+            </label>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">久违（超 4 小时）打开时，TA 主动先发问候</span>
+              <input id="cfgAutoGreet" type="checkbox" checked />
+            </label>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">每日早晚安手机通知</span>
+              <input id="cfgDailyNotify" type="checkbox" />
+            </label>
+            <div class="notify-times-row" id="notifyTimesRow" style="display:none;">
+              <span>早安</span><input id="cfgNotifyMorning" type="time" value="08:30" />
+              <span>晚安</span><input id="cfgNotifyNight" type="time" value="23:30" />
+            </div>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">情境记挂：聊到面试/发烧等时间点，到点提醒我</span>
+              <input id="cfgContextNotify" type="checkbox" />
+            </label>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">记住群聊趣事（回私聊能接茬）</span>
+              <input id="cfgGroupMemory" type="checkbox" checked />
+            </label>
+            <label class="toggle-row" style="margin-bottom:6px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">4 位隐私锁 + 切后台防窥遮罩</span>
+              <input id="cfgPrivacyLock" type="checkbox" />
+            </label>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="hint" id="privacyPinStatus" style="margin:0;">未设置隐私密码</span>
+              <button type="button" class="detect-btn" id="setPrivacyPinBtn">设置 / 修改密码</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="set-accordion data-card" id="accBackup">
+          <summary>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">备份与记录管理</span></span>
+            <span class="acc-badge" id="accBackupBadge">卸载不丢</span>
+          </summary>
+          <div class="acc-body">
+            <div class="btn-row" style="margin-top:0;">
+              <button type="button" class="btn-ghost" style="flex:1;color:var(--blue);border-color:var(--blue-border);font-weight:600;" id="exportDataBtn">一键备份</button>
+              <button type="button" class="btn-ghost" style="flex:1;font-weight:600;" id="importDataBtn">导入恢复</button>
+              <input type="file" id="importFileInput" accept="application/json,.json,.zip,.rzip,application/zip" style="display:none" />
+            </div>
+            <div class="btn-row" style="margin-top:8px;">
+              <button type="button" class="btn-ghost" style="flex:1;" id="exportChatTxtBtn">导出聊天 TXT</button>
+            </div>
+            <label class="toggle-row" style="margin-top:10px;margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">自动本地备份（每 24h 或每 50 条，滚动保留 3 份）</span>
+              <input id="cfgAutoBackup" type="checkbox" checked />
+            </label>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">备份包含对话 API Key 与生图 Token</span>
+              <input id="cfgBackupIncludeKeys" type="checkbox" checked />
+            </label>
+            <div class="field" id="backupPassWrap" style="margin-bottom:8px;display:none;">
+              <input id="cfgBackupPassphrase" type="password" placeholder="必填：设置备份加密口令（AES-256 加密）" autocomplete="new-password" />
+            </div>
+            <div class="hint" style="margin:6px 0 0;">
+              安卓端直存手机「文档 / Roomi」，卸载 App 不会删除；含 Key 备份强制要求设置口令加密（不设口令请取消勾选含 Key）。
+            </div>
+            <div class="btn-row" style="margin-top:12px;">
+              <button type="button" class="btn-ghost" style="flex:1;" id="clearCompatCacheBtn">清理模型兼容缓存</button>
+            </div>
+            <div class="hint" style="margin:6px 0 0;">清空兼容缓存后，下一条消息会自动重新探测模型能力。</div>
+          </div>
+        </details>
+
+        <div class="about-bar" style="margin-top:16px;">
+          <span>数据与 Key 仅存本地沙盒</span>
+          <div class="about-links">
+            <button type="button" class="about-link" data-ext-url="https://github.com/lede100/roomi">GitHub 开源</button>
+          </div>
+        </div>
+
+        <div style="text-align:center;margin:14px 0 4px;">
+          <button type="button" class="text-link-btn danger" id="resetAllBtn">重置全部本地数据</button>
+        </div>
+      </div>
+      </div>
+
+      <div class="btn-row settings-sticky-foot" id="saveSettingsRow">
+        <button class="btn-primary" id="saveSettingsBtn">保存并应用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Muse companion workspace -->
+  <div class="muse-fullscreen" id="companionHomeModal" role="dialog" aria-modal="true" aria-label="伴侣主页" tabindex="-1"><div class="muse-home-inner">
+    <div class="muse-top-actions"><button type="button" class="muse-round" id="closeCompanionHomeBtn" aria-label="关闭伴侣主页"><span data-icon="close"></span></button><button type="button" class="muse-round" id="exportCharBtn" aria-label="导出角色卡"><span data-icon="upload"></span></button></div>
+    <header class="muse-identity">
+      <div class="muse-avatar-wrap"><input type="file" id="charAvatarInput" accept="image/png,image/jpeg,image/webp" hidden /><button type="button" class="muse-avatar" id="avatarEditBtn" aria-label="更换伴侣头像"></button><span class="muse-avatar-pencil" data-icon="edit"></span></div>
+      <h1 id="companionHomeName"></h1><p id="companionHomeStatus"></p>
+      <button type="button" class="muse-switch-link" id="profileSwitchBtn">切换伴侣 <span data-icon="users"></span></button>
+    </header>
+    <div id="profileCharacterPicker" hidden><div class="char-bar" id="charBar"></div></div>
+    <nav class="muse-nav" id="companionHomeNav" aria-label="伴侣档案导航" role="tablist">
+      <button type="button" data-profile-tab="activity" role="tab" aria-label="动态与小群" title="动态与小群"><span data-icon="list"></span></button>
+      <button type="button" data-profile-tab="maintenance" role="tab" aria-label="遗忘与维护" title="遗忘与维护"><span data-icon="shield"></span></button>
+      <button type="button" data-profile-tab="appearance" role="tab" aria-label="形象与覆写" title="形象与覆写"><span data-icon="screen"></span></button>
+      <button type="button" data-profile-tab="time" role="tab" aria-label="时光与回忆" title="时光与回忆"><span data-icon="clock"></span></button>
+      <button type="button" data-profile-tab="core" role="tab" aria-label="核心档案" title="核心档案" class="active"><span data-icon="fingerprint"></span></button>
+    </nav>
+    <section data-profile-pane="core" class="muse-page active" role="tabpanel">
+      <h2 id="companionCoreName"></h2>
+      <button type="button" class="muse-edit-bar" id="editCompanionBtn"><span data-icon="edit"></span>编辑</button>
+      <div class="muse-document-grid">
+        <button type="button" class="muse-document-card soul" id="openSoulMdBtn"><strong>人设</strong><span>请谨慎访问</span><footer><time id="soulUpdatedDate"></time><i data-icon="heart"></i></footer></button>
+        <button type="button" class="muse-document-card memory" id="openMemoryMdBtn"><b class="muse-pending-dot" id="memoryPendingDot" hidden aria-label="有待采纳提案"></b><strong>记忆</strong><span>请谨慎访问</span><footer><time id="memoryUpdatedDate"></time><i data-icon="cloud"></i></footer></button>
+      </div>
+      <details class="muse-fold" id="profileLogsFold"><summary><span data-icon="clock"></span>近期日志 <small>近 30 天</small><span data-icon="chevronRight"></span></summary><div id="profileDailyLogs"></div></details>
+      <details class="muse-fold" id="profileWorldbookFold"><summary><span data-icon="book"></span>世界书 <small>全局与本角色</small><span data-icon="chevronRight"></span></summary>
+        <form id="profileWorldbookForm" class="muse-worldbook-form">
+          <label for="profileWbName">条目名</label><input id="profileWbName" maxlength="48" placeholder="例如：窗边的小书桌" />
+          <label for="profileWbKeys">触发词</label><input id="profileWbKeys" placeholder="用、分隔，留空为常驻" />
+          <label for="profileWbContent">设定内容</label><textarea id="profileWbContent" rows="4" maxlength="1200" required></textarea>
+          <input id="profileWbScope" type="hidden" value="character" /><div class="muse-segmented" data-segment-for="profileWbScope" role="radiogroup" aria-label="世界书作用域"><button type="button" data-value="character">仅本角色</button><button type="button" data-value="global">全角色通用</button></div>
+          <label class="toggle-row"><span>启用此条目</span><input id="profileWbEnabled" type="checkbox" checked /></label>
+          <div class="btn-row"><button type="submit" class="detect-btn" id="profileWbSaveBtn">新增条目</button><button type="button" class="mini-btn" id="profileWbCancelBtn">重置表单</button></div>
+        </form><div id="profileWorldbookList"></div>
+      </details>
+    </section>
+    <section data-profile-pane="appearance" class="muse-page" role="tabpanel"><h2>形象与覆写</h2>
+          <details class="set-accordion" id="accLook">
+            <summary>
+              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">形象与外观</span></span>
+              <span class="acc-badge">头像 · 壁纸 · 差分</span>
+            </summary>
+            <div class="acc-body">
+              <div class="field">
+                <label for="cfgAppearance">身材与外貌描述（生图出镜时保持一致）</label>
+                <input id="cfgAppearance" type="text" placeholder="例：22岁，168cm，黑发微卷，日常温柔休闲穿搭" />
+              </div>
+              <div class="field">
+                <label>角色定妆参考图（可选 · 防止自拍每次换脸）</label>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input type="file" id="refImageFileInput" accept="image/*" style="display:none" />
+                  <button type="button" class="detect-btn" id="cfgRefImageBtn">上传参考图</button>
+                  <button type="button" class="text-link-btn" id="cfgRefImageClearBtn" style="display:none;">清除参考图</button>
+                  <span id="refImagePreviewBadge" style="font-size:11.5px;color:var(--text-muted);"></span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="cfgCharImageStyle">角色专属生图画风锚点（画风词 / LoRA 触发词）</label>
+                <input id="cfgCharImageStyle" type="text" placeholder="例：柔和日系胶片光影 / 水彩插画风 / LoRA 触发词（留空不追加）" />
+              </div>
+              <div class="field">
+                <div class="field-label-row">
+                  <label for="cfgCharImageModel">角色专属生图模型 / LoRA（留空沿用全局）</label>
+                  <button type="button" class="detect-btn" id="pickCharMsLoraBtn" style="display:none;">逛 LoRA</button>
+                </div>
+                <input id="cfgCharImageModel" type="text" placeholder="留空沿用全局；可填魔搭 LoRA ID 或自部署模型名" autocomplete="off" />
+              </div>
+              <div class="field" id="charImageTriggerField" style="display:none;">
+                <label for="cfgCharImageTriggerWord">专属模型触发词</label>
+                <input id="cfgCharImageTriggerWord" type="text" placeholder="专属模型触发词（选填，选 LoRA 时自动带入）" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label>聊天壁纸</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input type="file" id="wallpaperFileInput" accept="image/*" style="display:none" />
+                  <button type="button" class="detect-btn" id="cfgWallpaperBtn">选择图片</button>
+                  <button type="button" class="text-link-btn" id="cfgWallpaperClearBtn" style="display:none;">清除壁纸</button>
+                </div>
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>情绪差分头像（随心情自动切换）</label>
+                <div class="emo-avatar-grid" id="emoAvatarGrid">
+                  <button type="button" class="emo-slot-btn" data-emo="happy"><span class="emo-slot-thumb" id="emoThumbHappy"><span data-icon="smile"></span></span><span>开心</span></button>
+                  <button type="button" class="emo-slot-btn" data-emo="sad"><span class="emo-slot-thumb" id="emoThumbSad"><span data-icon="sad"></span></span><span>低落</span></button>
+                  <button type="button" class="emo-slot-btn" data-emo="shy"><span class="emo-slot-thumb" id="emoThumbShy"><span data-icon="smile"></span></span><span>害羞</span></button>
+                  <button type="button" class="emo-slot-btn" data-emo="angry"><span class="emo-slot-thumb" id="emoThumbAngry"><span data-icon="sad"></span></span><span>生气</span></button>
+                </div>
+                <input type="file" id="emoAvatarInput" accept="image/*" style="display:none" />
+              </div>
+            </div>
+          </details>
+
+          <details class="set-accordion" id="accCharAdvanced" style="margin-top:8px;">
+            <summary>
+              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">高级调教与专属模型</span></span>
+              <span class="acc-badge" id="accCharAdvancedBadge">默认</span>
+            </summary>
+            <div class="acc-body">
+              <div class="field">
+                <label for="cfgCharVoiceId">专属音色 ID（留空用全局默认）</label>
+                <input id="cfgCharVoiceId" type="text" placeholder="例：alloy / shimmer（需与语音通道匹配）" autocomplete="off" />
+              </div>
+              <label class="toggle-row" style="margin-bottom:8px;background:var(--surface);">
+                <span>点击小组件时，让 TA 实时回应</span>
+                <input id="cfgAutoReact" type="checkbox" checked />
+              </label>
+              <label class="toggle-row" style="margin-bottom:8px;padding:7px 10px;background:var(--surface);">
+                <span style="font-size:12.5px;">为当前角色单独指定对话模型</span>
+                <input id="cfgCharModelOverride" type="checkbox" />
+              </label>
+              <div id="charModelOverrideFields" style="display:none;">
+                <div class="field" style="margin-bottom:6px;">
+                  <input id="cfgCharModelBaseUrl" type="text" placeholder="专属 Base URL（如 https://api.deepseek.com/v1）" />
+                </div>
+                <div class="field" style="margin-bottom:6px;">
+                  <input id="cfgCharModelApiKey" type="password" placeholder="专属 API Key（同端点时留空可复用全局 Key）" autocomplete="new-password" />
+                </div>
+                <div class="field" style="margin-bottom:2px;">
+                  <input id="cfgCharModelName" type="text" placeholder="专属模型名称（如 deepseek-chat）" />
+                </div>
+              </div>
+            </div>
+          </details>
+      <div class="btn-row"><button type="button" class="btn-primary" id="saveCompanionAppearanceBtn">保存形象与覆写</button><button type="button" class="mini-btn" id="profileGalleryBtn">查看相册</button></div><p class="hint" id="profileAppearanceStatus" role="status"></p>
+    </section>
+    <section data-profile-pane="time" class="muse-page" role="tabpanel"><h2>时光与回忆</h2>
+      <button type="button" class="muse-list-row" id="openMilestonesBtn"><span data-icon="clock"></span><span>关系阶段与时光轴</span><span data-icon="chevronRight"></span></button>
+      <button type="button" class="muse-list-row" id="profileSearchBtn"><span data-icon="search"></span><span>搜索聊天记录</span><span data-icon="chevronRight"></span></button>
+      <button type="button" class="muse-list-row" id="profileCalendarBtn"><span data-icon="calendar"></span><span>按日期回溯</span><span data-icon="chevronRight"></span></button>
+      <button type="button" class="muse-list-row" id="profileFavoritesBtn"><span data-icon="star"></span><span>收藏的话</span><span data-icon="chevronRight"></span></button>
+      <button type="button" class="muse-list-row" id="openGalleryBtn"><span data-icon="image"></span><span>我们的相册</span><span data-icon="chevronRight"></span></button>
+      <button type="button" class="muse-list-row" id="exportMemoirBtn"><span data-icon="book"></span><span class="ag-label">导出电子回忆录</span><span data-icon="download"></span></button>
+    </section>
+    <section data-profile-pane="activity" class="muse-page" role="tabpanel"><div class="field-label-row"><h2>TA 的动态</h2><button type="button" class="detect-btn" id="publishMomentNowBtn">发一条新动态</button></div><div id="momentsList" class="moments-list"></div><h2>一起的小群</h2><div id="profileGroups"></div><button type="button" class="muse-list-row" id="profileCreateGroupBtn"><span data-icon="plus"></span>创建小群</button></section>
+    <section data-profile-pane="maintenance" class="muse-page" role="tabpanel"><h2>遗忘与维护</h2><p class="hint">遗忘会移除相关记忆和日志，并让命中的历史消息不再进入模型上下文。</p><label for="profileForgetQuery">想要放下的关键词</label><input id="profileForgetQuery" maxlength="120" placeholder="请输入明确的关键词" /><button type="button" class="muse-list-row danger" id="profileForgetBtn"><span data-icon="shield"></span>彻底遗忘</button><button type="button" class="muse-list-row danger" id="clearCurrentChatBtn"><span data-icon="trash"></span>清空当前聊天记录</button><button type="button" class="muse-list-row danger" id="deleteCharBtn"><span data-icon="trash"></span>删除当前角色</button><button type="button" class="muse-list-row" id="avatarClearBadge"><span data-icon="refresh"></span>还原默认头像</button></section>
+  </div></div>
+  <div class="modal-backdrop muse-overlay" id="characterCreateModal" role="dialog" aria-modal="true" aria-label="创建伴侣"><div class="modal-sheet">
+        <div id="charCreateView" style="display:none;">
+          <div class="field-label-row" style="margin-bottom:10px;">
+            <button type="button" class="mini-btn" id="backToEditBtn" style="font-weight:600;color:var(--text);">← 返回角色卡</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="detect-btn" id="importCharBtn">导入卡 (.json / PNG图)</button>
+              <input type="file" id="importCharInput" accept="application/json,.json,image/png,.png" style="display:none" />
+            </div>
+          </div>
+
+          <div class="char-profile-row" style="margin-bottom:12px;">
+            <div class="avatar-edit-wrap">
+              <input type="file" id="gbAvatarInput" accept="image/*" style="display:none" />
+              <button type="button" class="avatar-edit-btn" id="gbAvatarBtn" title="点击上传新角色头像">新</button>
+              <span class="avatar-cam-tag" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
+              <button type="button" class="avatar-clear-tag" id="gbAvatarClearBadge" title="还原默认头像" aria-label="还原默认头像"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            </div>
+            <div class="char-profile-meta">
+              <div class="char-profile-top">
+                <input id="gbName" type="text" placeholder="姓名（留空自动起名）" style="flex:1;min-width:0;" />
+                <div class="age-input-wrap">
+                  <input id="gbAge" type="text" placeholder="年龄" />
+                  <span class="age-unit">岁</span>
+                </div>
+              </div>
+              <div class="char-profile-sub" id="gbGenderPicker">
+                <span style="font-size:11px;color:var(--text-muted);">性别</span>
+                <button type="button" class="mini-chip" data-gender="女">女</button>
+                <button type="button" class="mini-chip" data-gender="男">男</button>
+                <button type="button" class="mini-chip active" data-gender="">不限</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-stack" style="margin-bottom:12px;">
+            <div class="guide-field">
+              <label for="gbAppearance">身材与外貌</label>
+              <input id="gbAppearance" type="text" placeholder="例：168cm 身材匀称，黑发，日常爱穿衬衫或针织衫" />
+            </div>
+            <div class="guide-field">
+              <label for="gbPersonality">性格与相处风格</label>
+              <div class="guide-chips" data-fill-target="gbPersonality">
+                <button type="button" class="mini-chip">粘人甜心</button>
+                <button type="button" class="mini-chip">嘴硬傲娇</button>
+                <button type="button" class="mini-chip">温柔体贴</button>
+                <button type="button" class="mini-chip">清冷护短</button>
+                <button type="button" class="mini-chip">主动撩人</button>
+              </div>
+              <input id="gbPersonality" type="text" placeholder="点标签或自由补充…" />
+            </div>
+            <div class="guide-field">
+              <label for="gbRelation">关系定位</label>
+              <div class="guide-chips" data-fill-target="gbRelation">
+                <button type="button" class="mini-chip">私密恋人</button>
+                <button type="button" class="mini-chip">私密女友</button>
+                <button type="button" class="mini-chip">私密男友</button>
+                <button type="button" class="mini-chip">暧昧对象</button>
+                <button type="button" class="mini-chip">同居恋人</button>
+              </div>
+              <input id="gbRelation" type="text" placeholder="私密恋人 / 暧昧对象…" />
+            </div>
+            <div class="guide-field">
+              <label for="gbHabits">喜好与小习惯</label>
+              <input id="gbHabits" type="text" placeholder="例：爱撒娇、夜猫子、说话带点小鼻音" />
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-top:6px;">
+            <button type="button" class="btn-primary" id="gbGenerateBtn">自动生成角色卡</button>
+          </div>
+          <div class="model-status" id="gbStatus" style="margin-bottom:10px;"></div>
+
+          <div style="border-top:1px solid var(--border);padding-top:9px;">
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">或直接套用内置预设：</div>
+            <div class="presets" id="charTplPicker" style="margin-bottom:0;">
+              <button type="button" class="preset-btn" data-char-tpl="linche">林澈 · 温柔嘴硬</button>
+              <button type="button" class="preset-btn" data-char-tpl="suwan">苏晚 · 元气甜妹</button>
+              <button type="button" class="preset-btn" data-char-tpl="shenyan">沈砚 · 清冷温柔</button>
+            </div>
+          </div>
+        </div>
+  </div></div>
+  <div class="modal-backdrop muse-overlay" id="companionEditModal" role="dialog" aria-modal="true" aria-labelledby="companionEditTitle"><div class="modal-sheet"><div class="modal-header"><h2 id="companionEditTitle">关于 TA</h2><button type="button" class="mini-btn" id="closeCompanionEditBtn">取消</button></div><form id="companionEditForm">
+    <div class="field"><label for="cfgName">昵称</label><input id="cfgName" maxlength="32" required /></div><div class="field"><label for="cfgAge">年龄</label><input id="cfgAge" inputmode="numeric" /></div>
+    <div class="field"><label>性别</label><div class="presets" id="cfgGenderPicker"><button type="button" class="preset-btn" data-gender="女">女</button><button type="button" class="preset-btn" data-gender="男">男</button><button type="button" class="preset-btn" data-gender="">不限</button></div></div>
+    <div class="field" id="cfgGreetingField"><label for="cfgGreeting">开场白</label><textarea id="cfgGreeting" rows="3" maxlength="2000"></textarea><p class="hint">已开聊后只更新角色开场白，不改写历史消息。</p></div>
+    <div class="field"><label>聊天形式</label><div class="presets" id="chatModePicker"><button type="button" class="preset-btn" data-chat-mode="wechat">微信日常</button><button type="button" class="preset-btn" data-chat-mode="story">小剧场</button></div></div>
+    <button type="submit" class="btn-primary" id="saveCompanionBasicsBtn">保存</button>
+  </form></div></div>
+  <div class="muse-fullscreen muse-editor" id="markdownEditorModal" role="dialog" aria-modal="true" aria-labelledby="markdownEditorTitle" tabindex="-1"><div class="muse-editor-inner">
+    <header class="muse-editor-header"><button type="button" class="muse-round" id="closeMarkdownEditorBtn" aria-label="关闭编辑器"><span data-icon="close"></span></button><div><h2 id="markdownEditorTitle">SOUL.md</h2><small id="markdownEditorSubtitle"></small></div><button type="button" class="detect-btn" id="saveMarkdownBtn">保存</button></header>
+    <div class="muse-editor-tools"><button type="button" class="mini-btn" id="polishMarkdownBtn"><span data-icon="sparkles"></span>AI 润色</button><button type="button" class="mini-btn" id="curateMemoryBtn">立即整理</button><button type="button" class="mini-btn" id="acceptMemoryProposalBtn">采纳提案</button><button type="button" class="mini-btn" id="undoMemoryMergeBtn">撤销合并</button><button type="button" class="mini-btn" id="undoMarkdownPolishBtn" hidden>撤销润色</button></div>
+    <details class="muse-proposal" id="markdownProposalPanel" hidden><summary id="markdownProposalHint">待采纳提案</summary><pre id="markdownProposalContent"></pre></details>
+    <label class="sr-only" for="markdownEditorInput">Markdown 正文</label><textarea id="markdownEditorInput" class="muse-markdown-input" spellcheck="false" placeholder="从一段真实的文字开始…"></textarea><footer class="muse-editor-footer"><span id="markdownEditorStatus" role="status" aria-live="polite"></span><span id="markdownEditorCount"></span></footer>
+  </div></div>
+
+
+  <!-- ModelScope LoRA / Model Market Modal：与设置弹窗平级，支持浏览与直选 -->
+  <div class="modal-backdrop" id="msMarketModal">
+    <div class="modal-sheet ms-market-sheet">
+      <div class="settings-sticky-top">
+        <div class="modal-header">
+          <div class="modal-title" id="msMarketTitle">魔搭 LoRA / 模型广场</div>
+          <button type="button" class="mini-btn" id="closeMsMarketBtn">✕ 关闭</button>
+        </div>
+        <div class="ms-search-row">
+          <input id="msMarketSearchInput" type="search" placeholder="搜索关键词，或粘贴 作者/模型名 直接使用" autocomplete="off" />
+          <button type="button" class="detect-btn" id="msMarketSearchBtn">搜索</button>
+        </div>
+        <div class="presets ms-style-tags" id="msMarketStyleTags"></div>
+        <div class="ms-filter-row">
+          <div class="presets ms-type-picker" id="msMarketTypePicker">
+            <button type="button" class="preset-btn active" data-ms-type="LoRA">LoRA</button>
+            <button type="button" class="preset-btn" data-ms-type="Checkpoint">底模</button>
+            <button type="button" class="preset-btn" data-ms-type="all">全部</button>
+          </div>
+          <div class="presets ms-sort-picker" id="msMarketSortPicker">
+            <button type="button" class="preset-btn active" data-ms-sort="AigcRecommend">推荐榜</button>
+            <button type="button" class="preset-btn" data-ms-sort="DownloadsCount">下载榜</button>
+            <button type="button" class="preset-btn" data-ms-sort="StarsCount">收藏榜</button>
+            <button type="button" class="preset-btn" data-ms-sort="GmtModified">最新</button>
+          </div>
+        </div>
+        <div class="ms-arch-bar" id="msMarketArchBar"></div>
+      </div>
+      <div class="settings-scroll-body" id="msMarketBody">
+        <button type="button" class="ms-direct-bar" id="msMarketDirectBar" style="display:none;"></button>
+        <div class="ms-market-status" id="msMarketStatus" style="display:none;"></div>
+        <div class="ms-market-list" id="msMarketList"></div>
+        <button type="button" class="btn-ghost ms-load-more-btn" id="msMarketLoadMoreBtn" style="display:none;">加载更多</button>
+      </div>
+      <div class="ms-img-preview" id="msMarketImgPreview" aria-label="预览封面大图">
+        <img id="msMarketImgPreviewSrc" alt="模型封面大图" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox (Swipe + Pinch/Double-Tap Zoom + Pan) -->
+  <div class="img-lightbox" id="imgLightbox">
+    <div class="lightbox-top" id="lightboxTop">
+      <span class="lightbox-counter" id="lightboxCounter">1 / 1</span>
+      <button type="button" class="lightbox-close-btn" id="lightboxCloseBtn" aria-label="关闭大图">✕</button>
+    </div>
+    <div class="lightbox-stage" id="lightboxStage">
+      <button type="button" class="lightbox-nav prev" id="lightboxPrevBtn" aria-label="上一张">‹</button>
+      <img id="imgLightboxSrc" alt="查看大图" draggable="false" />
+      <button type="button" class="lightbox-nav next" id="lightboxNextBtn" aria-label="下一张">›</button>
+    </div>
+    <div class="lightbox-prompt-panel" id="lightboxPromptPanel">
+      <div class="lightbox-prompt-head">
+        <span id="lightboxPromptPanelTitle">本次生图提示词（可微调后重画）</span>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" class="lightbox-mini-act" id="lightboxCopyPromptBtn">复制</button>
+          <button type="button" class="lightbox-mini-act primary" id="lightboxPromptGoBtn" title="不带原图，按提示词全新生成">↻ 重新生成</button>
+        </div>
+      </div>
+      <textarea id="lightboxPromptInput" rows="3" placeholder="暂无提示词"></textarea>
+    </div>
+    <div class="lightbox-actions" id="lightboxActions">
+      <button type="button" class="lightbox-act-btn" id="lightboxSaveBtn"><span data-icon="download"></span> 保存原图</button>
+      <button type="button" class="lightbox-act-btn" id="lightboxAvatarBtn"><span data-icon="idCard"></span> 设为 TA 头像</button>
+      <button type="button" class="lightbox-act-btn" id="lightboxPromptBtn" style="display:none;"><span data-icon="edit"></span> 提示词</button>
+      <button type="button" class="lightbox-act-btn" id="lightboxRedrawBtn" style="display:none;" title="不带原图，按提示词全新生成">↻ 重新生成</button>
+      <button type="button" class="lightbox-act-btn" id="lightboxEditImgBtn" style="display:none;" title="以这张图为参考进行局部修改，保留人物与构图"><span data-icon="image"></span> 基于原图改</button>
+      <button type="button" class="lightbox-act-btn" id="lightboxJumpBtn" style="display:none;"><span data-icon="pin"></span> 定位对话</button>
+      <button type="button" class="lightbox-act-btn danger" id="lightboxDeleteBtn" style="display:none;"><span data-icon="trash"></span> 删除这张</button>
+    </div>
+  </div>
+
+  <!-- Search & Gallery Archive Modal -->
+  <div class="modal-backdrop" id="archiveModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title" id="archiveModalTitle">聊天记录与相册</div>
+        <button class="mini-btn" id="closeArchiveBtn">✕ 关闭</button>
+      </div>
+      <div class="set-tabs" id="archiveTabBar">
+        <button type="button" class="set-tab active" data-arch-tab="search"><span data-icon="search"></span> 搜索记录</button>
+        <button type="button" class="set-tab" data-arch-tab="favorites"><span data-icon="heart"></span> 收藏 <span id="favCount" style="font-size:11px;color:var(--text-muted);"></span></button>
+        <button type="button" class="set-tab" data-arch-tab="gallery"><span data-icon="image"></span> 相册 <span id="galleryCount" style="font-size:11px;color:var(--text-muted);"></span></button>
+      </div>
+      <div class="set-pane active" data-arch-pane="search">
+        <div class="archive-search-box">
+          <span class="archive-search-ico">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          </span>
+          <input id="archiveSearchInput" type="text" placeholder="输入关键词搜索你们聊过的话…" />
+          <button type="button" class="archive-search-clear" id="archiveSearchClearBtn" title="清空关键词">✕</button>
+        </div>
+        <div class="archive-date-bar">
+          <button type="button" class="detect-btn" id="toggleArchiveCalBtn"><span data-icon="calendar"></span> 按日期回溯</button>
+          <span class="hint" id="archiveCalSelectedLabel" style="margin:0;"></span>
+        </div>
+        <div class="archive-cal-panel" id="archiveCalPanel" style="display:none;">
+          <div class="archive-cal-head">
+            <button type="button" class="mini-btn" id="archiveCalPrevBtn">‹ 上月</button>
+            <span id="archiveCalMonthTitle" style="font-size:13px;font-weight:700;"></span>
+            <button type="button" class="mini-btn" id="archiveCalNextBtn">下月 ›</button>
+          </div>
+          <div class="archive-cal-weekdays"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+          <div class="archive-cal-grid" id="archiveCalGrid"></div>
+        </div>
+        <div class="archive-search-list" id="archiveSearchList"></div>
+      </div>
+      <div class="set-pane" data-arch-pane="favorites">
+        <div class="archive-search-list" id="favList"></div>
+      </div>
+      <div class="set-pane" data-arch-pane="gallery">
+        <div class="gallery-grid" id="galleryGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Background Anti-Peek Curtain & 4-Digit PIN Lock -->
+  <div class="privacy-curtain" id="privacyCurtain">
+    <div style="font-size:24px;"><span data-icon="lock"></span></div>
+    <div>Roomi 已隐藏</div>
+  </div>
+  <div class="privacy-lock" id="privacyLockOverlay">
+    <div class="pin-card">
+      <div class="pin-title">输入隐私密码</div>
+      <div class="pin-sub" id="pinLockHint">请输入 4 位数字密码进入 Roomi</div>
+      <div class="pin-dots" id="pinDots">
+        <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+      </div>
+      <div class="pin-pad" id="pinPad">
+        <button type="button" class="pin-key" data-digit="1">1</button>
+        <button type="button" class="pin-key" data-digit="2">2</button>
+        <button type="button" class="pin-key" data-digit="3">3</button>
+        <button type="button" class="pin-key" data-digit="4">4</button>
+        <button type="button" class="pin-key" data-digit="5">5</button>
+        <button type="button" class="pin-key" data-digit="6">6</button>
+        <button type="button" class="pin-key" data-digit="7">7</button>
+        <button type="button" class="pin-key" data-digit="8">8</button>
+        <button type="button" class="pin-key" data-digit="9">9</button>
+        <button type="button" class="pin-key muted" id="pinForgotBtn">清空重置</button>
+        <button type="button" class="pin-key" data-digit="0">0</button>
+        <button type="button" class="pin-key muted" id="pinDelBtn">⌫</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Floating Message Context Popover (WeChat-style Long-Press / ⋯ Menu) -->
+  <div class="msg-popover-backdrop" id="msgPopoverBackdrop">
+    <div class="msg-popover" id="msgPopover"></div>
+  </div>
+
+  <!-- Ambient Soundscape Modal -->
+  <div class="modal-backdrop" id="ambientModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title"><span data-icon="headphones"></span> 白噪音与氛围音</div>
+        <button class="mini-btn" id="closeAmbientBtn">✕ 关闭</button>
+      </div>
+      <div class="ambient-grid" id="ambientPresetGrid"></div>
+      <div class="slider-field" style="margin-top:12px;">
+        <div class="slider-row"><span>音量</span><span id="ambientVolVal">35%</span></div>
+        <input id="ambientVolSlider" type="range" min="0.05" max="1" step="0.05" value="0.35" />
+      </div>
+      <div class="field" style="margin-top:10px;">
+        <label for="ambientTimerSelect">定时关闭</label>
+        <input type="hidden" id="ambientTimerSelect" value="0" />
+        <div class="muse-segmented" data-segment-for="ambientTimerSelect" role="radiogroup" aria-label="定时关闭"><button type="button" data-value="0">不定时</button><button type="button" data-value="15">15分</button><button type="button" data-value="30">30分</button><button type="button" data-value="60">60分</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Milestones & Intimacy Stage Modal -->
+  <div class="modal-backdrop" id="milestonesModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title"><span data-icon="clock"></span> 关系阶段与时光轴</div>
+        <button class="mini-btn" id="closeMilestonesBtn">✕ 关闭</button>
+      </div>
+      <div class="stage-banner" id="intimacyStageBanner"></div>
+      <div class="mem-add-row" style="margin:10px 0;">
+        <input id="msTitleInput" type="text" placeholder="纪念日/里程碑标题（如：一起看雪）" style="flex:1;" />
+        <button type="button" class="detect-btn" id="msAddBtn">+ 记一笔</button>
+      </div>
+      <div id="milestonesList" class="milestones-list"></div>
+    </div>
+  </div>
+
+  <!-- Branch Switcher Modal -->
+  <div class="modal-backdrop" id="branchModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title"><span data-icon="leaf"></span> 对话分支管理</div>
+        <button class="mini-btn" id="closeBranchBtn">✕ 关闭</button>
+      </div>
+      <div class="hint" style="margin:0 0 10px;">在任意一条消息的悬浮菜单中点「分支」即可从该处分叉平行剧情，随时切回主线。</div>
+      <div id="branchList" class="mem-list"></div>
+    </div>
+  </div>
+
+  <!-- Create Small Group Modal -->
+  <div class="modal-backdrop" id="groupCreateModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title"><span data-icon="users"></span> 创建多角色小群</div>
+        <button class="mini-btn" id="closeGroupCreateBtn">✕ 关闭</button>
+      </div>
+      <div class="hint" style="margin:0 0 10px;">选择 2~3 位伴侣拉个小群；群聊记忆与私聊完全隔离，发消息可 @名字 点名。</div>
+      <div class="field" style="margin-bottom:8px;">
+        <input id="groupNameInput" type="text" placeholder="群聊名称（留空则自动命名）" />
+      </div>
+      <div id="groupMemberPicker" class="mem-list" style="margin-bottom:10px;"></div>
+      <button type="button" class="btn-primary" id="confirmCreateGroupBtn">创建小群</button>
+    </div>
+  </div>
+
+  <!-- Source Code Inspector Modal -->
+  <div class="modal-backdrop" id="codeModal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title" id="codeModalTitle">组件源码</div>
+        <button class="mini-btn" id="closeCodeBtn">✕ 关闭</button>
+      </div>
+      <pre class="code-pre" id="codePreview"></pre>
+    </div>
+  </div>
+</div>
+
+  <!-- Custom App Dialog Backdrop (replaces native confirm / prompt) -->
+  <div class="app-dialog-backdrop" id="appDialogBackdrop">
+    <div class="app-dialog-card" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
+      <div class="app-dialog-title" id="appDialogTitle"></div>
+      <div class="app-dialog-msg" id="appDialogMsg"></div>
+      <input class="app-dialog-input" id="appDialogInput" type="text" autocomplete="off" style="display:none;" />
+      <div class="app-dialog-actions">
+        <button type="button" class="app-dialog-btn cancel" id="appDialogCancelBtn">取消</button>
+        <button type="button" class="app-dialog-btn confirm" id="appDialogConfirmBtn">确定</button>
+      </div>
+    </div>
+  </div>
+
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>

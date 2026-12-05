@@ -1,0 +1,260 @@
+name: Build Roomi Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify pure Node regressions
+        run: npm run test:node
+
+      - name: Set up JDK 21
+        id: setup-java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Prepare web assets
+        run: |
+          rm -rf www
+          mkdir -p www
+          cp index.html www/
+          cp -r styles js www/
+          [ -d vendor ] && cp -r vendor www/
+          [ -d assets ] && cp -r assets www/
+
+      - name: Generate and sync Android project
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx capacitor-assets generate --android
+          npx cap sync android
+
+      - name: Prefer Maven Central mirrors
+        run: |
+          files=$(grep -Rl "mavenCentral()" android --include='*.gradle' || true)
+          test -n "$files"
+          while IFS= read -r f; do
+            if grep -q "maven.aliyun.com/repository/central" "$f"; then continue; fi
+            sed -i "s|mavenCentral()|maven { url 'https://maven.aliyun.com/repository/central' }\n        maven { url 'https://repo.huaweicloud.com/repository/maven/' }\n        mavenCentral()|g" "$f"
+            echo "MIRROR_PATCHED: $f"
+          done <<< "$files"
+          grep -Rq "maven.aliyun.com/repository/central" android --include='*.gradle'
+
+      - name: Patch AndroidManifest and auto-increment version
+        env:
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, re
+
+          # 1. Patch AndroidManifest.xml
+          manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          xml = manifest.read_text(encoding='utf-8')
+          if 'android:usesCleartextTraffic' not in xml:
+              xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+          if 'POST_NOTIFICATIONS' not in xml:
+              xml = xml.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application', 1)
+          if 'android.permission.VIBRATE' not in xml:
+              xml = xml.replace('<application', '<uses-permission android:name="android.permission.VIBRATE" />\n    <application', 1)
+          if 'android:windowSoftInputMode' not in xml:
+              xml = xml.replace('android:name=".MainActivity"', 'android:name=".MainActivity" android:windowSoftInputMode="adjustResize"', 1)
+          manifest.write_text(xml, encoding='utf-8')
+
+          # 1b. Native window background: when Android discards the WebView rendering surface
+          #     while the app is backgrounded, the system shows this colour before the first
+          #     repaint. The default is pure white, which reads as a "white screen". This is a
+          #     native-only fix: no JS/DOM change, no effect on cold start (the splash theme
+          #     already has its own windowBackground and is left untouched).
+          res_dir = pathlib.Path('android/app/src/main/res')
+          colors = res_dir / 'values' / 'colors.xml'
+          if colors.exists():
+              cxml = colors.read_text(encoding='utf-8')
+              if 'roomi_window_bg' not in cxml:
+                  cxml = cxml.replace('</resources>', '    <color name="roomi_window_bg">#F7F9F5</color>\n</resources>', 1)
+                  colors.write_text(cxml, encoding='utf-8')
+          else:
+              colors.parent.mkdir(parents=True, exist_ok=True)
+              colors.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="roomi_window_bg">#F7F9F5</color>\n</resources>\n', encoding='utf-8')
+          night = res_dir / 'values-night'
+          night.mkdir(parents=True, exist_ok=True)
+          night_colors = night / 'colors.xml'
+          nxml = night_colors.read_text(encoding='utf-8') if night_colors.exists() else '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'
+          if 'roomi_window_bg' not in nxml:
+              nxml = nxml.replace('</resources>', '    <color name="roomi_window_bg">#171614</color>\n</resources>', 1)
+              night_colors.write_text(nxml, encoding='utf-8')
+
+          styles = res_dir / 'values' / 'styles.xml'
+          patched = 0
+          if styles.exists():
+              sxml = styles.read_text(encoding='utf-8')
+              def add_bg(match):
+                  global patched
+                  block = match.group(0)
+                  if 'windowBackground' in block:
+                      return block
+                  patched += 1
+                  return block.replace(match.group(1), match.group(1) + '\n        <item name="android:windowBackground">@color/roomi_window_bg</item>', 1)
+              sxml = re.sub(r'(<style\b[^>]*>)([\s\S]*?)</style>', add_bg, sxml)
+              # Guard against a style whose windowBackground is inherited but not listed: still
+              # only inject where the tag has no windowBackground item at all.
+              if 'roomi_window_bg' in sxml:
+                  styles.write_text(sxml, encoding='utf-8')
+              else:
+                  patched = 0
+          print('WINDOW_BG_PATCHED: styles=%d light=#F7F9F5 dark=#171614' % patched)
+
+          # 2. Sync versionName with package.json and increment versionCode
+          pkg = json.loads(pathlib.Path('package.json').read_text(encoding='utf-8'))
+          ver_name = pkg.get('version', '0.6.0')
+          run_num = int(os.environ.get('RUN_NUM', '1'))
+          ver_code = 10 + run_num
+
+          gradle_path = pathlib.Path('android/app/build.gradle')
+          gradle_txt = gradle_path.read_text(encoding='utf-8')
+          gradle_txt = re.sub(r'versionCode\s+\d+', f'versionCode {ver_code}', gradle_txt, count=1)
+          gradle_txt = re.sub(r'versionName\s+"[^"]+"', f'versionName "{ver_name}"', gradle_txt, count=1)
+          gradle_path.write_text(gradle_txt, encoding='utf-8')
+          print(f"VERSION_PATCHED: versionCode={ver_code}, versionName={ver_name}")
+          EOF
+
+          # v1.3.0 V1：adjustResize 是软键盘不遮挡输入框的前提。上面的替换依赖 .MainActivity 锚点，
+          # Capacitor 模板一旦改名就会静默失效，所以补完必须硬校验，缺了直接让构建失败。
+          grep -q 'windowSoftInputMode="adjustResize"' android/app/src/main/AndroidManifest.xml || exit 1
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Grant gradlew permission and build APK
+        working-directory: android
+        env:
+          JAVA_HOME: ${{ steps.setup-java.outputs.java-home }}
+          # Maven Central 偶发 429：让 Gradle 在仓库请求层自动重试并指数退避。
+          GRADLE_OPTS: >-
+            -Dorg.gradle.internal.repository.max.retries=10
+            -Dorg.gradle.internal.repository.initial.backoff=1000
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          mkdir -p ../dist_apk
+          run_gradle() {
+            local task="$1"
+            local attempt
+            for attempt in 1 2 3; do
+              echo "==> ./gradlew ${task}（第 ${attempt}/3 次；Maven 429 将退避重试）"
+              if ./gradlew "${task}"; then
+                return 0
+              fi
+              if [ "${attempt}" -lt 3 ]; then
+                local delay=$((attempt * 20))
+                echo "Gradle 构建失败，${delay}s 后重试…"
+                sleep "${delay}"
+              fi
+            done
+            return 1
+          }
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            run_gradle assembleRelease
+            SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+            BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+            echo "Using build-tools: $BUILD_TOOLS"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+            "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/app-aligned.apk
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks /tmp/release.keystore \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --key-pass env:KEY_PASSWORD \
+              --out ../dist_apk/Roomi-release.apk \
+              /tmp/app-aligned.apk
+            "$BUILD_TOOLS/apksigner" verify --verbose ../dist_apk/Roomi-release.apk
+            rm -f /tmp/release.keystore /tmp/app-aligned.apk
+          else
+            echo "No signing secrets found, falling back to debug build."
+            run_gradle assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../dist_apk/Roomi-debug.apk
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: roomi-apk
+          path: dist_apk/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED_TAG="v${PKG_VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [ "${TAG}" != "${EXPECTED_TAG}" ]; then
+              echo "标签 ${TAG} 与 package.json 版本 ${EXPECTED_TAG} 不一致，终止发布。" >&2
+              exit 1
+            fi
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              echo "Release ${TAG} 已存在，替换 APK 资产。"
+              gh release upload "${TAG}" dist_apk/*.apk --clobber
+            else
+              echo "创建 Release ${TAG} 并上传 APK。"
+              if ! gh release create "${TAG}" dist_apk/*.apk \
+                  --title "Roomi ${TAG}" \
+                  --generate-notes; then
+                echo "Release 创建失败（可能并发已创建），复查 ${TAG}。" >&2
+                gh release view "${TAG}" >/dev/null
+              fi
+            fi
+            exit 0
+          fi
+          TAG="${EXPECTED_TAG}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} 已存在，main 推送不重复发布。"
+            exit 0
+          fi
+          echo "检测到新版本 ${TAG}，自动创建 Release 并上传 APK。"
+          if ! gh release create "${TAG}" dist_apk/*.apk \
+              --target "${GITHUB_SHA}" \
+              --title "Roomi ${TAG}" \
+              --generate-notes; then
+            echo "Release 创建失败（可能并发已创建），复查 ${TAG}。" >&2
+            gh release view "${TAG}" >/dev/null
+          fi

@@ -1,0 +1,880 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '../node_modules/playwright-core/index.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const VALID_MP3 = readFileSync(join(ROOT, 'scripts/fixtures/valid-tone.mp3'));
+const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2'
+};
+const requests = [];
+const gates = new Map();
+const results = [];
+
+function jsonResponse(path) {
+  if (path.endsWith('/chat/completions')) {
+    return { choices: [{ message: { content: 'fixture-ok' } }] };
+  }
+  if (path.includes('/choices/')) return { data: [] };
+  return { data: [{ id: 'fixture-image-model' }] };
+}
+
+function holdNext(path, payload = null, contentType = 'application/json') {
+  assert(!gates.has(path), `gate already exists: ${path}`);
+  let arrivedResolve;
+  let releaseResolve;
+  const gate = {
+    payload,
+    contentType,
+    arrived: new Promise(resolve => { arrivedResolve = resolve; }),
+    release: new Promise(resolve => { releaseResolve = resolve; })
+  };
+  gate.arrive = arrivedResolve;
+  gate.open = releaseResolve;
+  gates.set(path, gate);
+  return gate;
+}
+
+function releaseAllGates() {
+  for (const gate of gates.values()) gate.open();
+  gates.clear();
+}
+
+async function withTimeout(promise, label, ms = 12000) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timeout: ${label}`)), ms); })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const server = createServer(async (req, res) => {
+  const origin = `http://${req.headers.host || '127.0.0.1'}`;
+  const url = new URL(req.url || '/', origin);
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const bodyText = Buffer.concat(chunks).toString('utf8');
+  if (url.pathname === '/favicon.ico') {
+    res.writeHead(204).end();
+    return;
+  }
+  if (url.pathname.includes('/v1/')) {
+    requests.push({
+      method: req.method,
+      path: url.pathname,
+      host: url.host,
+      authorization: req.headers.authorization || '',
+      body: bodyText
+    });
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204).end();
+      return;
+    }
+    const gate = gates.get(url.pathname);
+    let payload = null;
+    let contentType = 'application/json';
+    if (gate) {
+      gates.delete(url.pathname);
+      gate.arrive();
+      await gate.release;
+      payload = gate.payload;
+      contentType = gate.contentType;
+    }
+    if (url.pathname.endsWith('/audio/speech')) {
+      payload ||= VALID_MP3;
+      contentType = 'audio/mpeg';
+    } else if (url.pathname.includes('/choices/') && url.pathname.endsWith('/chat/completions')) {
+      const model = JSON.parse(bodyText || '{}').model;
+      payload = model === 'empty-array' ? { choices: [] }
+        : model === 'empty-object' ? { choices: [{}] }
+          : model === 'reasoning-only' ? { choices: [{ message: { content: '', reasoning_content: 'thinking' }, finish_reason: 'length' }] }
+            : { choices: [{ message: { content: 'valid正文' } }] };
+    }
+    payload ??= jsonResponse(url.pathname);
+    const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload));
+    res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': bytes.length });
+    res.end(bytes);
+    return;
+  }
+  try {
+    const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+    const rel = normalize(pathname).replace(/^([/\\])+/, '').replace(/^(\.\.[/\\])+/, '');
+    const filePath = join(ROOT, rel);
+    if (!filePath.startsWith(ROOT)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const bytes = await readFile(filePath);
+    res.writeHead(200, { 'Content-Type': MIME[extname(filePath)] || 'application/octet-stream' });
+    res.end(bytes);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+const baseURL = `http://127.0.0.1:${port}/index.html`;
+const localA = path => `http://127.0.0.1:${port}${path}`;
+const localB = path => `http://localhost:${port}${path}`;
+
+const browser = await chromium.launch({ executablePath: existsSync(CHROME) ? CHROME : undefined, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+
+function capacitorFixture() {
+  const listeners = new Map();
+  window.__cap = { exits: 0, notificationCancels: 0, notificationSchedules: 0, clockOffset: 0 };
+  window.Capacitor = {
+    isNativePlatform: () => true,
+    Plugins: {
+      App: {
+        addListener(event, callback) {
+          if (!listeners.has(event)) listeners.set(event, []);
+          listeners.get(event).push(callback);
+          return { remove: () => {} };
+        },
+        exitApp: () => { window.__cap.exits++; }
+      },
+      LocalNotifications: {
+        cancel: async () => { window.__cap.notificationCancels++; },
+        checkPermissions: async () => ({ display: 'granted' }),
+        requestPermissions: async () => ({ display: 'granted' }),
+        schedule: async () => { window.__cap.notificationSchedules++; }
+      }
+    }
+  };
+  window.__fireCap = async (event, detail) => {
+    for (const callback of listeners.get(event) || []) await callback(detail);
+  };
+  const now = Date.now.bind(Date);
+  Date.now = () => now() + window.__cap.clockOffset;
+  window.__advanceClock = ms => { window.__cap.clockOffset += ms; };
+}
+
+function audioFixture() {
+  window.__audioPlays = 0;
+  window.__audioUrlsCreated = [];
+  window.__audioUrlsRevoked = [];
+  Audio.prototype.play = function () {
+    window.__audioPlays++;
+    return Promise.resolve();
+  };
+  const create = URL.createObjectURL.bind(URL);
+  const revoke = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = blob => {
+    const url = create(blob);
+    if (blob?.type === 'audio/mpeg') window.__audioUrlsCreated.push(url);
+    return url;
+  };
+  URL.revokeObjectURL = url => {
+    if (window.__audioUrlsCreated.includes(url)) window.__audioUrlsRevoked.push(url);
+    return revoke(url);
+  };
+}
+
+async function runCase(name, options, run) {
+  if (process.env.SETTINGS_CASE && !name.includes(process.env.SETTINGS_CASE)) return;
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-CN' });
+  const page = await context.newPage();
+  const errors = { pageerror: [], consoleError: [], requestfailed: [] };
+  page.on('pageerror', error => errors.pageerror.push(String(error?.stack || error)));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.consoleError.push(JSON.stringify({ text: message.text(), location: message.location() }));
+  });
+  page.on('requestfailed', request => errors.requestfailed.push(JSON.stringify({ url: request.url(), failure: request.failure() })));
+  for (const fixture of options.fixtures || []) await page.addInitScript(fixture);
+  const startedRequests = requests.length;
+  try {
+    await page.goto(baseURL, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(() => typeof document.getElementById('openSettingsBtn')?.onclick === 'function', null, { timeout: 15000 });
+    await run(page);
+    assert.deepEqual(errors.pageerror, [], `${name}: pageerror`);
+    assert.deepEqual(errors.consoleError, [], `${name}: console.error`);
+    assert.deepEqual(errors.requestfailed, [], `${name}: requestfailed`);
+    results.push({ name, status: 'PASS', scope: options.scope, requests: requests.slice(startedRequests) });
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    results.push({ name, status: 'FAIL', scope: options.scope, error: String(error?.stack || error), errors });
+    console.error(`FAIL ${name}\n${error?.stack || error}`);
+    console.error(`CAPTURED_ERRORS ${JSON.stringify(errors)}`);
+    console.error(`DOM_STATE ${JSON.stringify(await page.evaluate(() => ({
+      readyState: document.readyState,
+      active: document.activeElement?.outerHTML?.slice(0, 300),
+      openSettingsHandler: typeof document.getElementById('openSettingsBtn')?.onclick,
+      overlay: {
+        className: document.getElementById('privacyLockOverlay')?.className,
+        inert: document.getElementById('privacyLockOverlay')?.inert
+      },
+      settings: {
+        className: document.getElementById('settingsModal')?.className,
+        effectiveInert: Boolean(document.getElementById('settingsModal')?.closest('[inert]'))
+      }
+    })).catch(evalError => String(evalError)))}`);
+  } finally {
+    releaseAllGates();
+    await context.close();
+  }
+}
+
+async function openSettings(page, tab = 'model', modelTab = 'chat') {
+  await page.locator('#openSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor();
+  await page.locator(`#setTabBar [data-set-tab="${tab}"]`).click();
+  if (tab === 'model') await page.locator(`#modelSubTabBar [data-model-tab="${modelTab}"]`).click();
+}
+
+async function configureChat(page, base, key, model) {
+  if (!(await page.locator('#cfgBaseUrl').isVisible())) await page.locator('#providerPicker [data-custom]').click();
+  await page.locator('#cfgBaseUrl').fill(base);
+  await page.locator('#cfgApiKey').fill(key);
+  await page.waitForTimeout(900);
+  await page.locator('#cfgModel').fill(model);
+}
+
+async function clickPin(page, pin) {
+  for (const digit of pin) await page.locator(`#pinPad [data-digit="${digit}"]`).click();
+}
+
+async function keyboardToDigit(page, digit) {
+  for (let i = 0; i < 16; i++) {
+    const current = await page.evaluate(() => document.activeElement?.dataset?.digit || '');
+    if (current === digit) {
+      await page.keyboard.press('Enter');
+      return;
+    }
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`keyboard could not reach digit ${digit}`);
+}
+
+async function keyboardUnlock(page, pin) {
+  await page.waitForTimeout(260);
+  for (const digit of pin) await keyboardToDigit(page, digit);
+  await page.waitForFunction(() => !document.getElementById('privacyLockOverlay').classList.contains('show'));
+}
+
+async function waitTestDone(page) {
+  await page.waitForFunction(() => !document.getElementById('testConnBtn').disabled && !/正在测试/.test(document.getElementById('modelStatus').textContent));
+}
+
+async function waitImgDone(page) {
+  await page.waitForFunction(() => !document.getElementById('fetchImgModelsBtn').disabled && !/正在查询/.test(document.getElementById('imgModelStatus').textContent));
+}
+
+await runCase('SS-02 privacy lock: pure keyboard, inert, focus, repeat lifecycle', {
+  fixtures: [capacitorFixture],
+  scope: '真实 UI 设置 PIN/保存/刷新；锁定后仅 Tab/Shift+Tab/Enter；>45s 为模拟 Capacitor appStateChange + 时钟 fixture，非真实 Android'
+}, async page => {
+  assert(await page.evaluate(() => !document.getElementById('appShell').inert && !document.getElementById('settingsModal').inert));
+  await page.locator('#chatInput').fill('隐私锁保护内容-v170');
+  await page.locator('#sendBtn').click();
+  await page.waitForTimeout(1000);
+  await openSettings(page, 'data');
+  await page.locator('#accInteraction > summary').click();
+  await page.locator('#setPrivacyPinBtn').click();
+  await page.waitForFunction(() => document.getElementById('privacyLockOverlay').contains(document.activeElement), null, { timeout: 5000 });
+  for (let i = 0; i < 16; i++) {
+    if (await page.evaluate(() => document.activeElement?.id === 'pinForgotBtn')) break;
+    await page.keyboard.press('Shift+Tab');
+  }
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'pinForgotBtn');
+  assert.equal(await page.locator('#pinForgotBtn').textContent(), '取消');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.getElementById('privacyLockOverlay').classList.contains('show'));
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'setPrivacyPinBtn');
+  await page.locator('#setPrivacyPinBtn').click();
+  await clickPin(page, '2468');
+  await page.locator('#saveSettingsBtn').click();
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  await page.waitForFunction(() => document.getElementById('privacyLockOverlay').contains(document.activeElement), null, { timeout: 5000 });
+  const isolated = await page.evaluate(() => ({
+    appInert: document.getElementById('appShell').inert,
+    appHidden: document.getElementById('appShell').getAttribute('aria-hidden'),
+    settingsInert: Boolean(document.getElementById('settingsModal').closest('[inert]')),
+    role: document.getElementById('privacyLockOverlay').getAttribute('role'),
+    modal: document.getElementById('privacyLockOverlay').getAttribute('aria-modal'),
+    title: document.querySelector('#privacyLockOverlay .pin-title').textContent,
+    forgot: document.getElementById('pinForgotBtn').textContent
+  }));
+  assert.deepEqual(isolated, { appInert: true, appHidden: 'true', settingsInert: true, role: 'dialog', modal: 'true', title: '输入隐私密码', forgot: '清空重置' });
+  for (let i = 0; i < 36; i++) {
+    await page.keyboard.press('Tab');
+    assert(await page.evaluate(() => document.getElementById('privacyLockOverlay').contains(document.activeElement)));
+    assert(!(await page.locator('#settingsModal.show').count()));
+    assert.equal(await page.locator('#privacyLockOverlay .pin-title').textContent(), '输入隐私密码');
+  }
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  assert(await page.locator('#privacyLockOverlay.show').count());
+  for (let i = 0; i < 16; i++) {
+    if (await page.evaluate(() => document.activeElement?.id === 'pinForgotBtn')) break;
+    await page.keyboard.press('Tab');
+  }
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'pinForgotBtn');
+  await page.keyboard.press('Enter');
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.waitForFunction(() => document.getElementById('appDialogBackdrop').contains(document.activeElement));
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'appDialogCancelBtn');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.getElementById('appDialogBackdrop').classList.contains('show'));
+  assert(await page.locator('#privacyLockOverlay.show').count());
+  await keyboardUnlock(page, '2468');
+  assert(await page.evaluate(() => !document.getElementById('appShell').inert && document.getElementById('appShell').getAttribute('aria-hidden') !== 'true'));
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: false }));
+  await page.evaluate(() => window.__advanceClock(46000));
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: true }));
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  await keyboardUnlock(page, '2468');
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: false }));
+  await page.evaluate(() => window.__advanceClock(46000));
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: true }));
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  await keyboardUnlock(page, '2468');
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: false }));
+  await page.evaluate(() => window.__advanceClock(46000));
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: true }));
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  await page.waitForFunction(() => document.getElementById('privacyLockOverlay').contains(document.activeElement), null, { timeout: 5000 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  for (let i = 0; i < 16; i++) {
+    if (await page.evaluate(() => document.activeElement?.id === 'pinForgotBtn')) break;
+    await page.keyboard.press('Tab');
+  }
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'pinForgotBtn');
+  await page.keyboard.press('Enter');
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'appDialogConfirmBtn');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.getElementById('appShell').inert && !document.getElementById('privacyLockOverlay').classList.contains('show') && !document.getElementById('chatScroll').textContent.includes('隐私锁保护内容-v170'));
+});
+
+await runCase('SS-03 auto-lock keeps an existing ordinary dialog behind PIN', {
+  fixtures: [capacitorFixture],
+  scope: '真实普通 showConfirm + Capacitor 前后台时钟 fixture；验证非授权对话框 inert、焦点/点击隔离与遮罩层级'
+}, async page => {
+  await openSettings(page, 'data');
+  await page.locator('#accInteraction > summary').click();
+  await page.locator('#setPrivacyPinBtn').click();
+  await clickPin(page, '2468');
+  await page.locator('#saveSettingsBtn').click();
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  await page.evaluate(async () => {
+    const { showConfirm } = await import('./js/ui-dialog.js');
+    window.__ordinaryDialog = { settled: false, result: null };
+    showConfirm({ title: '普通既存确认', message: '自动锁屏后不能抢焦点', confirmText: '普通确认' })
+      .then(result => { window.__ordinaryDialog = { settled: true, result }; });
+    document.getElementById('appDialogConfirmBtn').focus();
+  });
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: false }));
+  await page.evaluate(() => window.__advanceClock(46000));
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: true }));
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  await page.waitForFunction(() => document.getElementById('privacyLockOverlay').contains(document.activeElement));
+  const locked = await page.evaluate(() => {
+    const dialog = document.getElementById('appDialogBackdrop');
+    const pin = document.getElementById('privacyLockOverlay');
+    const curtain = document.getElementById('privacyCurtain');
+    curtain.classList.add('show');
+    const z = el => Number(getComputedStyle(el).zIndex);
+    return {
+      dialogShown: dialog.classList.contains('show'), dialogInert: dialog.inert,
+      pinContainsFocus: pin.contains(document.activeElement),
+      curtainZ: z(curtain), dialogZ: z(dialog), pinZ: z(pin),
+      menuZ: z(document.getElementById('msgPopoverBackdrop'))
+    };
+  });
+  assert(locked.dialogShown && locked.dialogInert && locked.pinContainsFocus);
+  assert(locked.curtainZ > locked.dialogZ && locked.curtainZ > locked.menuZ && locked.pinZ > locked.curtainZ, JSON.stringify(locked));
+  await page.evaluate(() => {
+    const btn = document.getElementById('appDialogConfirmBtn');
+    btn.click();
+    btn.focus();
+  });
+  await page.waitForTimeout(120);
+  assert(await page.evaluate(() => !window.__ordinaryDialog.settled && document.getElementById('privacyLockOverlay').contains(document.activeElement)));
+  await page.evaluate(() => document.getElementById('privacyCurtain').classList.remove('show'));
+  await keyboardUnlock(page, '2468');
+  assert(await page.evaluate(() => !document.getElementById('appDialogBackdrop').inert));
+  await page.evaluate(async () => {
+    const { closeActiveDialog } = await import('./js/ui-dialog.js');
+    closeActiveDialog();
+  });
+  await page.waitForFunction(() => window.__ordinaryDialog.settled);
+});
+
+await runCase('SS-01 image model key endpoint isolation', {
+  scope: '全部经设置 UI；A/B 为本机 127.0.0.1 与 localhost 模拟服务，使用假 Key，无真实供应商请求'
+}, async page => {
+  await openSettings(page, 'model', 'chat');
+  const a = localA('/image-key-a/v1');
+  const b = localB('/image-key-b/v1');
+  await configureChat(page, a, 'chat-secret-v170', 'chat-model');
+  await page.locator('#modelSubTabBar [data-model-tab="img"]').click();
+  await page.locator('#imgProviderPicker [data-img-provider="openai"]').click();
+  await page.locator('#cfgImgBaseUrl').fill(b);
+  assert(!(await page.locator('#cfgImgApiKey').isDisabled()));
+  assert.match(await page.locator('#cfgImgApiKey').getAttribute('placeholder'), /端点不同/);
+  const before = requests.filter(r => r.path === '/image-key-b/v1/models' && r.method === 'GET').length;
+  await page.locator('#fetchImgModelsBtn').click();
+  await page.waitForTimeout(250);
+  assert.equal(requests.filter(r => r.path === '/image-key-b/v1/models' && r.method === 'GET').length, before);
+  assert.match(await page.locator('#imgModelStatus').textContent(), /独立生图 API Key/);
+  await page.locator('#cfgImgApiKey').fill('image-secret-v170');
+  await page.locator('#fetchImgModelsBtn').click();
+  await waitImgDone(page);
+  const bRequests = requests.filter(r => r.path === '/image-key-b/v1/models' && r.method === 'GET');
+  assert.equal(bRequests.length, 1);
+  assert.equal(bRequests[0].authorization, 'Bearer image-secret-v170');
+  assert(!requests.some(r => r.path === '/image-key-b/v1/models' && r.authorization === 'Bearer chat-secret-v170'));
+  await page.locator('#cfgImgBaseUrl').fill(`${a}///`);
+  assert(await page.locator('#cfgImgApiKey').isDisabled());
+  await page.locator('#fetchImgModelsBtn').click();
+  await waitImgDone(page);
+  assert.equal(requests.filter(r => r.path === '/image-key-a/v1/models' && r.method === 'GET').at(-1).authorization, 'Bearer chat-secret-v170');
+  await page.locator('#imgProviderPicker [data-img-provider="modelscope"]').click();
+  assert(!(await page.locator('#cfgImgApiKey').isDisabled()));
+  await page.locator('#imgProviderPicker [data-img-provider="openai"]').click();
+  await page.locator('#cfgImgBaseUrl').fill(b);
+  assert(!(await page.locator('#cfgImgApiKey').isDisabled()));
+});
+
+await runCase('SS-07 choices semantic validation', {
+  scope: '真实测通按钮；本机 HTTP200 受控响应，无内部状态改写'
+}, async page => {
+  await openSettings(page, 'model', 'chat');
+  await configureChat(page, localA('/choices/v1'), 'fake-key', 'empty-array');
+  for (const model of ['empty-array', 'empty-object', 'reasoning-only']) {
+    await page.locator('#cfgModel').fill(model);
+    await page.locator('#testConnBtn').click();
+    await waitTestDone(page);
+    const status = await page.locator('#modelStatus').textContent();
+    assert.match(status, /接口可达但未获得正文/);
+    assert(!status.includes('✓'));
+  }
+  await page.locator('#cfgModel').fill('valid-content');
+  await page.locator('#testConnBtn').click();
+  await waitTestDone(page);
+  assert.match(await page.locator('#modelStatus').textContent(), /✓ 对话接口可用/);
+});
+
+await runCase('SS-08 late testConn cannot endorse new config or enable new operation', {
+  scope: '真实 UI + 本机延迟响应 fixture；A/B 请求均在途时交错释放'
+}, async page => {
+  await openSettings(page, 'model', 'chat');
+  const aPath = '/late-conn-a/v1/chat/completions';
+  const bPath = '/late-conn-b/v1/chat/completions';
+  await configureChat(page, localA('/late-conn-a/v1'), 'key-a', 'model-a');
+  const aGate = holdNext(aPath);
+  await page.locator('#testConnBtn').click();
+  await withTimeout(aGate.arrived, 'testConn A arrived');
+  await page.locator('#cfgBaseUrl').fill(localA('/late-conn-b/v1'));
+  await page.locator('#cfgApiKey').fill('key-b');
+  await page.waitForTimeout(900);
+  await page.locator('#cfgModel').fill('model-b');
+  const bGate = holdNext(bPath);
+  await page.locator('#testConnBtn').click();
+  await withTimeout(bGate.arrived, 'testConn B arrived');
+  aGate.open();
+  await page.waitForTimeout(250);
+  assert(await page.locator('#testConnBtn').isDisabled());
+  assert.match(await page.locator('#modelStatus').textContent(), /正在测试/);
+  bGate.open();
+  await waitTestDone(page);
+  assert.match(await page.locator('#modelStatus').textContent(), /✓ 对话接口可用/);
+});
+
+await runCase('SS-08 late image detection and close/reopen isolation', {
+  scope: '真实 UI + 本机延迟响应 fixture；验证配置切换、新操作按钮与关闭重开会话'
+}, async page => {
+  await openSettings(page, 'model', 'chat');
+  await configureChat(page, localA('/late-img-chat/v1'), 'chat-key', 'chat-model');
+  await page.locator('#modelSubTabBar [data-model-tab="img"]').click();
+  await page.locator('#imgProviderPicker [data-img-provider="openai"]').click();
+  await page.locator('#cfgImgReuseChatKey').uncheck();
+  await page.locator('#cfgImgBaseUrl').fill(localA('/late-img-a/v1'));
+  await page.locator('#cfgImgApiKey').fill('image-a');
+  const aPath = '/late-img-a/v1/models';
+  const bPath = '/late-img-b/v1/models';
+  const aGate = holdNext(aPath, { data: [{ id: 'old-image-model' }] });
+  await page.locator('#fetchImgModelsBtn').click();
+  await withTimeout(aGate.arrived, 'image A arrived');
+  await page.locator('#cfgImgBaseUrl').fill(localA('/late-img-b/v1'));
+  await page.locator('#cfgImgApiKey').fill('image-b');
+  const bGate = holdNext(bPath, { data: [{ id: 'new-image-model' }] });
+  await page.locator('#fetchImgModelsBtn').click();
+  await withTimeout(bGate.arrived, 'image B arrived');
+  aGate.open();
+  await page.waitForTimeout(250);
+  assert(await page.locator('#fetchImgModelsBtn').isDisabled());
+  assert(!(await page.locator('#imgModelSuggestions').textContent()).includes('old-image-model'));
+  bGate.open();
+  await waitImgDone(page);
+  assert.match(await page.locator('#imgModelSuggestions').textContent(), /new-image-model/);
+  assert(!(await page.locator('#imgModelSuggestions').textContent()).includes('old-image-model'));
+  await page.locator('#cfgImgBaseUrl').fill(localA('/late-img-close/v1'));
+  const closeGate = holdNext('/late-img-close/v1/models', { data: [{ id: 'closed-session-model' }] });
+  await page.locator('#fetchImgModelsBtn').click();
+  await withTimeout(closeGate.arrived, 'image close arrived');
+  await page.locator('#closeSettingsBtn').click();
+  await page.locator('#openSettingsBtn').click();
+  await page.locator('#setTabBar [data-set-tab="model"]').click();
+  await page.locator('#modelSubTabBar [data-model-tab="img"]').click();
+  closeGate.open();
+  await page.waitForTimeout(250);
+  assert(!(await page.locator('#imgModelSuggestions').textContent()).includes('closed-session-model'));
+  assert(!(await page.locator('#fetchImgModelsBtn').isDisabled()));
+});
+
+await runCase('SS-06 TTS preview normal, stale config, close and reset', {
+  fixtures: [audioFixture],
+  scope: '真实设置/重置 UI；本机延迟音频与 Audio.play/ObjectURL 观测 fixture，不声称设备音频质量测试'
+}, async page => {
+  await openSettings(page, 'model', 'chat');
+  await configureChat(page, localA('/tts-guards/v1'), 'tts-key', 'chat-model');
+  await page.locator('#modelSubTabBar [data-model-tab="tts"]').click();
+  await page.locator('#ttsProviderPicker [data-tts-provider="openai"]').click();
+  await page.locator('#cfgTtsModel').fill('tts-model');
+  await page.locator('#cfgTtsVoice').fill('alloy');
+  await page.locator('#ttsTestBtn').click();
+  await page.waitForFunction(() => window.__audioPlays === 1 && !document.getElementById('ttsTestBtn').disabled);
+  const speechPath = '/tts-guards/v1/audio/speech';
+  const configGate = holdNext(speechPath, VALID_MP3, 'audio/mpeg');
+  await page.locator('#ttsTestBtn').click();
+  await withTimeout(configGate.arrived, 'tts config arrived');
+  await page.locator('#cfgTtsModel').fill('tts-model-changed');
+  configGate.open();
+  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(() => window.__audioPlays), 1);
+  assert(!(await page.locator('#ttsTestStatus').textContent()).includes('生成成功'));
+  const closeGate = holdNext(speechPath, VALID_MP3, 'audio/mpeg');
+  await page.locator('#ttsTestBtn').click();
+  await withTimeout(closeGate.arrived, 'tts close arrived');
+  await page.locator('#closeSettingsBtn').click();
+  closeGate.open();
+  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(() => window.__audioPlays), 1);
+  await openSettings(page, 'model', 'chat');
+  await configureChat(page, localA('/tts-reset/v1'), 'tts-reset-key', 'chat-model');
+  await page.locator('#modelSubTabBar [data-model-tab="tts"]').click();
+  await page.locator('#ttsProviderPicker [data-tts-provider="openai"]').click();
+  await page.locator('#cfgTtsModel').fill('tts-reset-model');
+  const resetGate = holdNext('/tts-reset/v1/audio/speech', VALID_MP3, 'audio/mpeg');
+  await page.locator('#ttsTestBtn').click();
+  await withTimeout(resetGate.arrived, 'tts reset arrived');
+  await page.locator('#setTabBar [data-set-tab="data"]').click();
+  await page.locator('#resetAllBtn').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.locator('#appDialogConfirmBtn').click();
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  resetGate.open();
+  await page.waitForTimeout(250);
+  const audio = await page.evaluate(() => ({ plays: window.__audioPlays, created: window.__audioUrlsCreated, revoked: window.__audioUrlsRevoked }));
+  assert.equal(audio.plays, 1);
+  assert(audio.created.length >= 3);
+  for (const url of audio.created.slice(1)) assert(audio.revoked.includes(url), `stale audio URL not revoked: ${url}`);
+});
+
+await runCase('SS-03 simulated Android back uses settings close lifecycle', {
+  fixtures: [capacitorFixture],
+  scope: '真实设置 UI + 模拟 Capacitor backButton 回调；另做源码静态核查，非真实 Android 设备测试'
+}, async page => {
+  await openSettings(page, 'data');
+  await page.locator('#accAppearance > summary').click();
+  await page.locator('#cfgFontSize').click();
+  await page.keyboard.press('End');
+  assert.equal(await page.locator('#cfgFontSize').inputValue(), '20');
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--roomi-font-size')), '20px');
+  await page.evaluate(() => window.__fireCap('backButton'));
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--roomi-font-size')), '15px');
+  await openSettings(page, 'data');
+  assert.equal(await page.locator('#cfgFontSize').inputValue(), '15');
+  const [appSource, settingsSource] = await Promise.all([readFile(join(ROOT, 'js/app.js'), 'utf8'), readFile(join(ROOT, 'js/ui-settings.js'), 'utf8')]);
+  assert(appSource.includes('ui.closeSettingsModal'));
+  assert(settingsSource.includes('closeSettingsModal,'));
+});
+
+await runCase('SS-09 flush false preserves panel/drafts and defers notifications', {
+  fixtures: [capacitorFixture],
+  scope: '真实保存 UI；仅 IDB meta put 两次故障为内部 fixture；恢复原型后再次 UI 保存验证 true 分支'
+}, async page => {
+  await openSettings(page, 'data');
+  await page.locator('#saveSettingsBtn').click();
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  await page.waitForFunction(() => window.__cap.notificationCancels >= 1);
+  await openSettings(page, 'data');
+  await page.locator('#accInteraction > summary').click();
+  await page.locator('#cfgDailyNotify').check();
+  await page.evaluate(() => {
+    window.__cap.notificationCancels = 0;
+    window.__cap.notificationSchedules = 0;
+    window.__originalMetaPut = IDBObjectStore.prototype.put;
+    window.__remainingMetaFailures = 2;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'meta' && window.__remainingMetaFailures > 0) {
+        window.__remainingMetaFailures--;
+        throw new DOMException('v170 controlled save failure', 'QuotaExceededError');
+      }
+      return window.__originalMetaPut.apply(this, args);
+    };
+  });
+  await page.locator('#saveSettingsBtn').click();
+  await page.waitForFunction(() => !document.getElementById('saveSettingsBtn').disabled && document.getElementById('saveSettingsBtn').textContent.includes('未保存'));
+  assert(await page.locator('#settingsModal.show').count());
+  assert(await page.locator('#cfgDailyNotify').isChecked());
+  const failed = await page.evaluate(async () => {
+    const { StorageAdapter, STORE_KEY } = await import('/js/storage.js');
+    const snap = await StorageAdapter.get(STORE_KEY);
+    return {
+      persistedDailyNotify: snap?.settings?.dailyNotify,
+      cancels: window.__cap.notificationCancels,
+      schedules: window.__cap.notificationSchedules,
+      warning: document.getElementById('warnToastText').textContent
+    };
+  });
+  assert.equal(failed.persistedDailyNotify, false);
+  assert.equal(failed.cancels, 0);
+  assert.equal(failed.schedules, 0);
+  assert.match(failed.warning, /保存失败|写入失败|存储/);
+  await page.evaluate(() => { IDBObjectStore.prototype.put = window.__originalMetaPut; });
+  await page.locator('#saveSettingsBtn').click();
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  await page.waitForFunction(() => window.__cap.notificationSchedules === 1);
+});
+
+await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch boundary', {
+  scope: '设置与伴侣主页均经真实 UI；缺口令与打包失败为正常产品路径，运行态只读断言；v2 角色切换验证未保存的形象表单不落到旧角色'
+}, async page => {
+  await openSettings(page, 'data');
+  await page.locator('#accAppearance > summary').click();
+  await page.locator('#cfgFontSize').click();
+  await page.keyboard.press('End');
+  await page.locator('#accBackup > summary').click();
+  await page.locator('#cfgAutoBackup').uncheck();
+  // v2：角色形象与专属模型改由伴侣主页显式保存，不再混入设置草稿；这里先只验证设置草稿
+  if (!(await page.locator('#accBackup').evaluate(el => el.open))) await page.locator('#accBackup > summary').click();
+  await page.locator('#cfgBackupPassphrase').fill('');
+  await page.locator('#exportDataBtn').click();
+  await page.waitForFunction(() => document.getElementById('warnToastText').textContent.includes('含 Key 备份必须'));
+  const afterFailure = await page.evaluate(async () => {
+    const { runtime } = await import('/js/state.js');
+    return { fontSize: runtime.state.settings.fontSize, autoBackup: runtime.state.settings.autoBackup };
+  });
+  assert.equal(afterFailure.fontSize, 15);
+  assert.equal(afterFailure.autoBackup, true);
+  const snapshot = async () => page.evaluate(async () => {
+    const { runtime } = await import('/js/state.js');
+    const character = runtime.state.characters.find(c => c.id === runtime.state.activeCharId);
+    return {
+      fontSize: runtime.state.settings.fontSize,
+      autoBackup: runtime.state.settings.autoBackup,
+      name: character.name, soulMd: character.soulMd, memoryMd: character.memoryMd,
+      dailyLogs: character.dailyLogs, modelOverride: character.modelOverride
+    };
+  });
+  const beforePackageFailure = await snapshot();
+  await page.locator('#cfgBackupPassphrase').fill('Audit-package-passphrase');
+  await page.evaluate(() => {
+    window.__originalZip = window.fflate.zip;
+    window.__originalZipSync = window.fflate.zipSync;
+    const fail = () => { throw new Error('controlled package failure'); };
+    window.fflate.zipSync = fail;
+    window.fflate.zip = (_files, _opts, callback) => callback(new Error('controlled package failure'));
+  });
+  await page.locator('#exportDataBtn').click();
+  await page.waitForFunction(() => document.getElementById('warnToastText').textContent.includes('controlled package failure'));
+  const afterPackageFailure = await snapshot();
+  assert.deepEqual(afterPackageFailure, beforePackageFailure);
+  await page.evaluate(() => {
+    window.fflate.zip = window.__originalZip;
+    window.fflate.zipSync = window.__originalZipSync;
+  });
+  const downloadPromise = page.waitForEvent('download');
+  await page.locator('#exportDataBtn').click();
+  const download = await downloadPromise;
+  const bytes = await readFile(await download.path());
+  const exported = await page.evaluate(async ({ bytes }) => {
+    const backup = await import('/js/backup.js');
+    const parsed = await backup.parseImportedBackupFile(new File([new Uint8Array(bytes)], 'draft.zip'));
+    const decrypted = await backup.decryptBackupPayload(parsed.parsed, 'Audit-package-passphrase');
+    const character = decrypted.characters.find(c => c.id === decrypted.activeCharId);
+    const { runtime } = await import('/js/state.js');
+    const live = runtime.state.characters.find(c => c.id === runtime.state.activeCharId);
+    return {
+      exportedFontSize: decrypted.settings.fontSize,
+      exportedAutoBackup: decrypted.settings.autoBackup,
+      exportedName: character.name, exportedSoulMd: character.soulMd,
+      exportedMemoryMd: character.memoryMd, exportedOverride: character.modelOverride,
+      liveName: live.name, liveSoulMd: live.soulMd, liveOverride: live.modelOverride
+    };
+  }, { bytes: [...bytes] });
+  // v2 设置草稿不会在导出时隐式写入；导出的就是已落盘状态
+  assert.equal(exported.exportedFontSize, 15);
+  assert.equal(exported.exportedAutoBackup, true);
+  assert.equal(exported.exportedName, beforePackageFailure.name);
+  assert.equal(exported.exportedSoulMd, beforePackageFailure.soulMd);
+  assert.equal(exported.exportedMemoryMd, beforePackageFailure.memoryMd);
+  assert.equal(exported.exportedOverride.enabled, false);
+  assert.equal(exported.liveName, beforePackageFailure.name);
+  assert.equal(exported.liveSoulMd, beforePackageFailure.soulMd);
+  assert.equal(exported.liveOverride.enabled, false);
+
+  // v2 角色形象与专属模型：伴侣主页表单只有点击保存才提交；切换角色不得把未保存草稿写进旧角色
+  await page.locator('#closeSettingsBtn').click();
+  await page.locator('#companionNameDisplay').click();
+  await page.locator('#companionHomeModal.show').waitFor();
+  const oldId = await page.evaluate(async () => (await import('/js/state.js')).runtime.state.activeCharId);
+  const savedRole = await page.evaluate(async oldId => {
+    const { runtime } = await import('/js/state.js');
+    const character = runtime.state.characters.find(c => c.id === oldId);
+    return { name: character.name, soulMd: character.soulMd, modelOverride: character.modelOverride };
+  }, oldId);
+  await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
+  await page.locator('#accCharAdvanced > summary').click();
+  await page.locator('#cfgCharModelOverride').check();
+  await page.locator('#cfgCharModelBaseUrl').fill(localA('/switch-draft-should-not-commit/v1'));
+  await page.locator('#cfgCharModelApiKey').fill('switch-draft-secret');
+  await page.locator('#cfgCharModelName').fill('switch-draft-model');
+  await page.locator('#profileSwitchBtn').click();
+  await page.locator('#charBar .char-pill.add').click();
+  await page.locator('#charTplPicker [data-char-tpl]').first().click();
+  await page.waitForFunction(async oldId => {
+    const { runtime } = await import('/js/state.js');
+    return runtime.state.activeCharId !== oldId;
+  }, oldId, { timeout: 10000 });
+  const afterSwitch = await page.evaluate(async oldId => {
+    const { runtime } = await import('/js/state.js');
+    const old = runtime.state.characters.find(c => c.id === oldId);
+    return {
+      activeId: runtime.state.activeCharId,
+      override: old.modelOverride,
+      formEnabled: document.getElementById('cfgCharModelOverride').checked,
+      formBaseUrl: document.getElementById('cfgCharModelBaseUrl').value,
+      formModel: document.getElementById('cfgCharModelName').value
+    };
+  }, oldId);
+  assert.notEqual(afterSwitch.activeId, oldId);
+  assert.equal(afterSwitch.override.enabled, false);
+  assert.equal(afterSwitch.override.baseUrl, '');
+  assert.equal(afterSwitch.override.apiKey, '');
+  assert.equal(afterSwitch.formEnabled, false);
+  assert.equal(afterSwitch.formBaseUrl, '');
+  assert.equal(afterSwitch.formModel, '');
+
+  // 切回旧角色：表单应恢复为已保存值（空草稿），再显式保存才真正提交
+  await page.locator('#profileSwitchBtn').click();
+  await page.locator('#charBar .char-pill:not(.add):not(.active)').click();
+  await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
+  if (!(await page.locator('#accCharAdvanced').evaluate(el => el.open))) await page.locator('#accCharAdvanced > summary').click();
+  const backFields = await page.evaluate(() => ({
+    title: document.getElementById('companionHomeName').textContent,
+    enabled: document.getElementById('cfgCharModelOverride').checked,
+    baseUrl: document.getElementById('cfgCharModelBaseUrl').value
+  }));
+  assert.equal(backFields.title, savedRole.name);
+  assert.equal(backFields.enabled, false);
+  assert.equal(backFields.baseUrl, '');
+  const committedBase = localA('/committed-override/v1');
+  await page.locator('#cfgCharModelOverride').check();
+  await page.locator('#cfgCharModelBaseUrl').fill(committedBase);
+  await page.locator('#cfgCharModelApiKey').fill('committed-secret');
+  await page.locator('#cfgCharModelName').fill('committed-model');
+  await page.locator('#saveCompanionAppearanceBtn').click();
+  await page.waitForFunction(() => document.getElementById('profileAppearanceStatus').textContent === '已保存');
+  const committed = await page.evaluate(async oldId => {
+    const { runtime } = await import('/js/state.js');
+    return runtime.state.characters.find(c => c.id === oldId).modelOverride;
+  }, oldId);
+  assert.equal(committed.enabled, true);
+  assert.equal(committed.baseUrl, committedBase);
+  assert.equal(committed.apiKey, 'committed-secret');
+  assert.equal(committed.model, 'committed-model');
+});
+
+await runCase('forgot-password reset failure preserves library and restores reminders', {
+  fixtures: [capacitorFixture],
+  scope: '真实 PIN/忘记密码确认 UI；提醒为受控持久化 fixture，meta.clear 故障注入；不是自然存储失败'
+}, async page => {
+  await openSettings(page, 'data');
+  await page.locator('#accInteraction > summary').click();
+  await page.locator('#setPrivacyPinBtn').click();
+  await clickPin(page, '1357');
+  await page.locator('#saveSettingsBtn').click();
+  await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  await page.evaluate(async () => {
+    const { runtime, flushSaveNow } = await import('/js/state.js');
+    runtime.state.settings.contextNotify = true;
+    runtime.state.settings.contextReminders = [{
+      id: 2002, title: '忘记密码重置回滚提醒', body: '删库失败时必须保留',
+      when: Date.now() + 3600000, createdAt: Date.now(), consumed: false
+    }];
+    await flushSaveNow({ force: true, all: true });
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  const before = await page.evaluate(async () => {
+    const { runtime } = await import('/js/state.js');
+    const { StorageAdapter, STORE_KEY } = await import('/js/storage.js');
+    window.__forgotState = runtime.state;
+    window.__forgotOriginalClear = IDBObjectStore.prototype.clear;
+    return (await StorageAdapter.get(STORE_KEY)).settings.contextReminders;
+  });
+  await page.evaluate(() => {
+    const original = window.__forgotOriginalClear;
+    IDBObjectStore.prototype.clear = function (...args) {
+      if (this.name === 'meta') throw new DOMException('controlled forgot reset clear failure', 'QuotaExceededError');
+      return original.apply(this, args);
+    };
+  });
+  await page.locator('#pinForgotBtn').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.locator('#appDialogConfirmBtn').click();
+  await page.waitForFunction(() => {
+    const text = document.getElementById('pinLockHint').textContent;
+    return text.includes('清空重置未能完成') && text.includes('旧提醒已恢复');
+  }, null, { timeout: 10000 });
+  const after = await page.evaluate(async () => {
+    const { runtime } = await import('/js/state.js');
+    const { StorageAdapter, STORE_KEY } = await import('/js/storage.js');
+    IDBObjectStore.prototype.clear = window.__forgotOriginalClear;
+    return {
+      sameState: runtime.state === window.__forgotState,
+      reminders: runtime.state.settings.contextReminders,
+      persisted: (await StorageAdapter.get(STORE_KEY)).settings.contextReminders,
+      cancels: window.__cap.notificationCancels,
+      schedules: window.__cap.notificationSchedules,
+      locked: document.getElementById('privacyLockOverlay').classList.contains('show'),
+      appInert: document.getElementById('appShell').inert
+    };
+  });
+  assert.equal(after.sameState, true);
+  assert.deepEqual(after.reminders, before);
+  assert.deepEqual(after.persisted, before);
+  assert.equal(after.cancels, 0);
+  assert.ok(after.schedules >= 1);
+  assert.equal(after.locked, true);
+  assert.equal(after.appInert, true);
+});
+
+await browser.close();
+await new Promise(resolve => server.close(resolve));
+const summary = { passed: results.filter(r => r.status === 'PASS').length, failed: results.filter(r => r.status === 'FAIL').length, results };
+console.log(JSON.stringify({ passed: summary.passed, failed: summary.failed }, null, 2));
+if (summary.failed) process.exitCode = 1;
