@@ -20,6 +20,7 @@ export function initSettingsUI() {
   const $ = id => document.getElementById(id);
   const settingsModal = $('settingsModal');
   let settingsSessionToken = 0;
+  let lastFailedSaveWarning = '';
 
   // 共享草稿态：子模块通过 ctx.draft 读写，保证总控保存时拿到同一份值
   const ctx = {
@@ -599,9 +600,13 @@ export function initSettingsUI() {
           ? `设置未保存：${saveError?.message || '存储写入失败'}，草稿已保留，请重试`
           : '设置尚未保存，草稿已保留；请检查存储权限或空间后重试', false, null, 4200);
       }
+      lastFailedSaveWarning = `${warnBox?.classList.contains('show') ? '1' : '0'}|${warnText?.textContent || ''}`;
       return;
     }
     if (saveBtn) saveBtn.textContent = '保存并应用';
+    const currentWarning = `${warnBox?.classList.contains('show') ? '1' : '0'}|${warnText?.textContent || ''}`;
+    if (lastFailedSaveWarning && currentWarning === lastFailedSaveWarning) warnBox?.classList.remove('show');
+    lastFailedSaveWarning = '';
     closeSettingsModal();
     if (shouldCancelContextReminders) {
       import('./reminders.js').then(m => m.cancelAllContextReminders?.()).catch(() => {});

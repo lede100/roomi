@@ -123,7 +123,7 @@ const promptMod = await import('../js/prompt.js');
 const imageMod = await import('../js/image-gen.js');
 const llmMod = await import('../js/llm-client.js');
 const worldbookMod = await import('../js/worldbook.js');
-const { callLiveLLMWithRetry } = await import('../js/llm.js');
+const { callLiveLLMWithRetry, formatChatErrorMessage } = await import('../js/llm.js');
 const { synthesizeSpeech } = await import('../js/tts.js');
 const { readMediaAsBytesStrict } = await import('../js/media-store.js');
 const { runtime, defaultState, bumpLibraryEpoch } = stateMod;
@@ -643,13 +643,16 @@ await check('SN-11 HTTP 200 protocol failures are not ok; legal empty content re
   assert.equal(empty.text, '');
 });
 
-await check('SN-13 main live chat rejects HTTP 200 invalid protocol without retry', async () => {
+await check('SN-13 主聊天按响应形状分类，仅可恢复正文异常自动重试一次', async () => {
   const payloads = [
-    { choices: [{ message: { content: { error: 'object-content' } } }] },
-    { choices: [] },
-    { choices: [{ message: { content: null } }] }
+    { payload: { choices: [{ message: { content: { error: 'object-content' } } }] }, code: 'INVALID_RESPONSE', calls: 2 },
+    { payload: { choices: [] }, code: 'INVALID_RESPONSE', calls: 1 },
+    { payload: { choices: [{ message: { content: null } }] }, code: 'INVALID_RESPONSE', calls: 2 },
+    { payload: { choices: [{ message: { content: null, tool_calls: [{ id: 'call_1' }] } }] }, code: 'UNSUPPORTED_RESPONSE', calls: 1 },
+    { payload: { choices: [{ message: { content: null, reasoning_content: 'thinking' }, finish_reason: 'length' }] }, code: 'TRUNCATED_RESPONSE', calls: 1 },
+    { payload: { choices: [{ message: { content: '', reasoning_content: 'thinking' }, finish_reason: 'length' }] }, code: 'TRUNCATED_RESPONSE', calls: 1 }
   ];
-  for (const payload of payloads) {
+  for (const { payload, code, calls: expectedCalls } of payloads) {
     const state = freshState();
     state.settings.stream = false;
     let calls = 0;
@@ -657,8 +660,8 @@ await check('SN-13 main live chat rejects HTTP 200 invalid protocol without retr
       if (String(init?.body || '').includes('主聊天协议探针')) calls++;
       return jsonResponse(payload);
     };
-    await assert.rejects(callLiveLLMWithRetry('主聊天协议探针', null, false, false), err => err.code === 'INVALID_RESPONSE');
-    assert.equal(calls, 1);
+    await assert.rejects(callLiveLLMWithRetry('主聊天协议探针', null, false, false), err => err.code === code);
+    assert.equal(calls, expectedCalls);
   }
   for (const fixture of [
     { body: '{bad', contentType: 'application/json' },
@@ -673,6 +676,52 @@ await check('SN-13 main live chat rejects HTTP 200 invalid protocol without retr
     });
     await assert.rejects(callLiveLLMWithRetry('坏 JSON 探针', null, false, false), err => err.code === 'INVALID_RESPONSE');
   }
+});
+
+await check('SN-13 JSON 与 SSE 首次空正文后均能恢复，且只重试一次', async () => {
+  for (const stream of [false, true]) {
+    const state = freshState();
+    state.settings.stream = stream;
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) {
+        return stream
+          ? new Response('data: {"choices":[{"delta":{"content":null},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+          : jsonResponse({ choices: [{ message: { content: null } }] });
+      }
+      return stream
+        ? new Response('data: {"choices":[{"delta":{"content":"已恢复"}}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+        : jsonResponse({ choices: [{ message: { content: '已恢复' } }] });
+    };
+    assert.equal(await callLiveLLMWithRetry('恢复探针', null, false, false), '已恢复');
+    assert.equal(calls, 2, stream ? 'SSE 首次异常后恢复' : 'JSON 首次异常后恢复');
+  }
+});
+
+await check('SN-13 SSE 保留 delta 空值回退 message 正文的兼容行为', async () => {
+  const state = freshState();
+  state.settings.stream = true;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response('data: {"choices":[{"delta":{"content":null},"message":{"content":"兼容正文"}}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  assert.equal(await callLiveLLMWithRetry('兼容探针', null, false, false), '兼容正文');
+  assert.equal(calls, 1);
+});
+
+await check('SN-13 用户错误提示按结构、鉴权、限流、上游和网络准确归因', () => {
+  const invalid = Object.assign(new Error('content null'), { code: 'INVALID_RESPONSE' });
+  assert.match(formatChatErrorMessage(invalid), /格式异常/);
+  assert.doesNotMatch(formatChatErrorMessage(invalid), /连不上|检查.*API Key/);
+  assert.match(formatChatErrorMessage(Object.assign(new Error('truncated'), { code: 'TRUNCATED_RESPONSE' })), /截断/);
+  assert.match(formatChatErrorMessage(Object.assign(new Error('tools'), { code: 'UNSUPPORTED_RESPONSE' })), /不支持/);
+  assert.match(formatChatErrorMessage(Object.assign(new Error('unauthorized'), { status: 401 })), /鉴权失败/);
+  assert.match(formatChatErrorMessage(Object.assign(new Error('limited'), { status: 429 })), /请求受限/);
+  assert.match(formatChatErrorMessage(Object.assign(new Error('upstream'), { status: 503 })), /服务暂时异常/);
+  assert.match(formatChatErrorMessage(new TypeError('Failed to fetch')), /接口连不上/);
+  assert.match(formatChatErrorMessage(new Error('接口返回异常：受控错误')), /回复失败/);
 });
 
 await check('SN-13 TTS rejects JSON and accepts a real MP3 frame header', async () => {

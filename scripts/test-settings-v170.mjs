@@ -196,6 +196,15 @@ function audioFixture() {
   };
 }
 
+async function waitForAsync(page, fn, arg = null, options = {}) {
+  const deadline = Date.now() + (options.timeout || 15000);
+  while (Date.now() < deadline) {
+    if (await page.evaluate(fn, arg)) return;
+    await page.waitForTimeout(50);
+  }
+  throw new Error('异步页面状态未在时限内达到预期');
+}
+
 async function runCase(name, options, run) {
   if (process.env.SETTINGS_CASE && !name.includes(process.env.SETTINGS_CASE)) return;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-CN' });
@@ -515,7 +524,7 @@ await runCase('optional settings labels preserve defaults and chat submission', 
   await page.locator('#chatInput').fill('只配对话即可开始');
   await page.locator('#sendBtn').click();
   await response;
-  await page.waitForFunction(async () => !(await import('/js/state.js')).runtime.isBusy);
+  await waitForAsync(page, async () => !(await import('/js/state.js')).runtime.isBusy);
   assert(requests.some(r => r.path === '/optional/v1/chat/completions'
     && r.authorization === 'Bearer optional-fixture-key' && JSON.parse(r.body).model === chatModel));
 });
@@ -624,12 +633,17 @@ await runCase('widget more menu interactions preserve frames and state', {
   await expandDetails(page, 'boardCreatePanel');
   await page.locator('#boardTplBar [data-board-tpl="saving"]').click();
   const savingId = await page.locator('#widgetList .widget-card').first().getAttribute('data-widget-card');
+  const toastHitPolicy = await page.evaluate(() => ({
+    box: getComputedStyle(document.getElementById('warnToast')).pointerEvents,
+    close: getComputedStyle(document.getElementById('closeWarnBtn')).pointerEvents
+  }));
+  assert.deepEqual(toastHitPolicy, { box: 'none', close: 'auto' }, 'Toast 文本不拦截点击，关闭按钮仍可操作');
   const todo = page.locator(`[data-widget-card="${todoId}"]`);
   const saving = page.locator(`[data-widget-card="${savingId}"]`);
   const todoFrame = page.frameLocator(`[data-widget-card="${todoId}"] iframe`);
   await todoFrame.locator('#inp').fill('菜单状态哨兵');
   await todoFrame.locator('#addB').click();
-  await page.waitForFunction(async id => (await import('/js/state.js')).runtime.state.widgetStates[id]?.items?.some(i => i.t === '菜单状态哨兵'), todoId);
+  await waitForAsync(page, async id => (await import('/js/state.js')).runtime.state.widgetStates[id]?.items?.some(i => i.t === '菜单状态哨兵'), todoId);
   const savedState = await page.evaluate(async id => (await import('/js/state.js')).runtime.state.widgetStates[id], todoId);
   const frameHandle = await todo.locator('iframe').elementHandle();
   const frame = await frameHandle.contentFrame();
@@ -1130,7 +1144,7 @@ for (const operation of ['import', 'reset']) {
     assert.equal(await page.locator('#settingsModal.show').count(), 1);
     assert.equal(await page.locator('#settingsModal .modal-sheet').evaluate(el => el.style.getPropertyValue('--settings-sheet-height')), '320px');
     await page.evaluate(() => window.__releaseReplacement());
-    await page.waitForFunction(async () => !(await import('/js/state.js')).runtime.libraryMutationBusy);
+    await waitForAsync(page, async () => !(await import('/js/state.js')).runtime.libraryMutationBusy);
     await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
     assert(await page.evaluate(async before => (await import('/js/state.js')).runtime.settingsSessionToken > before, token.token), '成功收尾失效设置会话');
     assert.equal(await page.locator('#settingsModal .modal-sheet').evaluate(el => el.style.getPropertyValue('--settings-sheet-height')), '');
@@ -1205,6 +1219,7 @@ await runCase('SS-09 flush false preserves panel/drafts and defers notifications
   await page.locator('#saveSettingsBtn').click();
   await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
   await page.waitForFunction(() => window.__cap.notificationSchedules === 1);
+  assert.equal(await page.locator('#warnToast.show').count(), 0, '重试保存成功后清除同源的旧错误提示');
 });
 
 await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch boundary', {
@@ -1306,7 +1321,7 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   await openNewCharacter(page);
   assert.equal(await page.locator('#charQuickMenu.show').count(), 0, '放弃主页草稿后经菜单新建，创建时菜单已收起');
   await page.locator('#charTplPicker [data-char-tpl]').first().click();
-  await page.waitForFunction(async oldId => {
+  await waitForAsync(page, async oldId => {
     const { runtime } = await import('/js/state.js');
     return runtime.state.activeCharId !== oldId;
   }, oldId, { timeout: 10000 });
@@ -1332,7 +1347,7 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   // 切回旧角色：表单应恢复为已保存值（空草稿），再显式保存才真正提交
   await openCompanionMenu(page);
   await page.locator('#charQuickMenu .char-quick-item:not(.active)').filter({ hasText: savedRole.name }).click();
-  await page.waitForFunction(async oldId => (await import('/js/state.js')).runtime.state.activeCharId === oldId, oldId);
+  await waitForAsync(page, async oldId => (await import('/js/state.js')).runtime.state.activeCharId === oldId, oldId);
   await openCompanionHome(page);
   await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
   if (!(await page.locator('#accCharAdvanced').evaluate(el => el.open))) await page.locator('#accCharAdvanced > summary').click();

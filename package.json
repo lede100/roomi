@@ -1,6 +1,6 @@
 {
   "name": "roomi",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "private": true,
   "type": "module",
   "description": "Roomi - AI Companion Chat & Sandboxed Widget Space",

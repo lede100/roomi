@@ -51,7 +51,7 @@ import {
 } from './utils.js';
 import { stripStageDirections, resolveRoleMacros, commitCompiledBoardContext } from './prompt.js';
 import { parseAssistantOutput, stripToolTags } from './tools.js';
-import { callLiveLLMWithRetry, callDemoEngine } from './llm.js';
+import { callLiveLLMWithRetry, callDemoEngine, formatChatErrorMessage } from './llm.js';
 import {
   isImageGenReady,
   getEffectiveImageSize,
@@ -1831,7 +1831,7 @@ export function initChatUI() {
       } else {
         appendChatMessage({
           role: 'assistant',
-          text: `哎呀，接口连不上（${err.message}）。请检查右上角设置里的 Base URL、Model 或 API Key。`,
+          text: formatChatErrorMessage(err),
           isError: true
         });
       }

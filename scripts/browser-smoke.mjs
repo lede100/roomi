@@ -662,7 +662,7 @@ try {
       await chip.click();
       assert(await p.locator('.tab-btn[data-tab="0"]').evaluate(el => el.classList.contains('active')), '快捷项点击后先回对话页');
       await response;
-      await p.waitForFunction(async () => !(await import('/js/state.js')).runtime.isBusy);
+      await waitForAsync(p, async () => !(await import('/js/state.js')).runtime.isBusy);
       const sent = chatRequests().slice(before);
       assert(sent.length === 1 && sent[0].key === 'Bearer smoke-key-a'
         && JSON.stringify(sent[0].body.messages.filter(m => m.role === 'user').at(-1)?.content).includes(QUICK_PROMPTS[i]),
@@ -698,7 +698,7 @@ try {
     await expandDetails(p, 'boardCreatePanel');
     chatReplies.push(() => '群聊收到。', () => '我也收到。');
     await p.locator('#quickBar .chip[data-prompt]').first().click();
-    await p.waitForFunction(async ({ groupId, prompt }) => {
+    await waitForAsync(p, async ({ groupId, prompt }) => {
       const { runtime } = await import('/js/state.js');
       return runtime.state.groups.find(g => g.id === groupId)?.messages.some(m => m.role === 'user' && m.text === prompt);
     }, { groupId, prompt: QUICK_PROMPTS[0] });
@@ -706,7 +706,7 @@ try {
       const { runtime } = await import('/js/state.js');
       return runtime.state.activeGroupId === groupId && runtime.state.messages.length === privateCount;
     }, { groupId, privateCount }), '看板快捷项走群聊发送，不落入私聊');
-    await p.waitForFunction(async () => !(await import('/js/state.js')).runtime.isBusy);
+    await waitForAsync(p, async () => !(await import('/js/state.js')).runtime.isBusy);
   });
 
   await settingsRegression('G. N08 自动模型检测的 Key 端点归属', async ({ p, requests }) => {
@@ -820,7 +820,7 @@ try {
 
     chatReplies.push(() => JSON.stringify({ name: '正常AI角色', persona: '正常AI人设', greeting: '正常开场' }));
     await p.locator('#gbGenerateBtn').click();
-    await p.waitForFunction(async count => {
+    await waitForAsync(p, async count => {
       const { runtime } = await import('/js/state.js');
       return runtime.state.characters.length === count + 1;
     }, before.count);
@@ -930,7 +930,7 @@ try {
     await p.locator('#avatarClearBadge').click();
     await p.locator('#appDialogBackdrop.show').waitFor();
     await p.locator('#appDialogConfirmBtn').click();
-    await p.waitForFunction(async () => {
+    await waitForAsync(p, async () => {
       const { runtime } = await import('/js/state.js');
       const c = runtime.state.characters.find(x => x.id === runtime.state.activeCharId);
       return !runtime.state.settings.avatarImage && !c.avatarImage;
@@ -975,7 +975,7 @@ try {
     await upload('held-owner.png', 0);
     await openCompanionMenu(p);
     await p.locator('#charQuickMenu .char-quick-item', { hasText: '上传归属测试角色' }).click();
-    await p.waitForFunction(async id => {
+    await waitForAsync(p, async id => {
       const { runtime } = await import('/js/state.js');
       return runtime.state.activeCharId !== id;
     }, owner.id);

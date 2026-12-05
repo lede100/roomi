@@ -1649,5 +1649,22 @@ await check('小窝添加区随空状态、角色和换库切换，普通刷新�
   }
 });
 
+await check('浏览器测试等待真实异步条件，Toast 点击与旧提示清理有回归契约', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  for (const file of ['scripts/browser-smoke.mjs', 'scripts/test-settings-v170.mjs']) {
+    const source = readFileSync(join(root, file), 'utf8');
+    assert.doesNotMatch(source, /waitForFunction\(\s*async/, `${file} 不得把 Promise 当真值等待`);
+  }
+  const settingsTest = readFileSync(join(root, 'scripts/test-settings-v170.mjs'), 'utf8');
+  assert.ok(settingsTest.includes('if (await page.evaluate(fn, arg)) return;'), '异步条件通过 page.evaluate 轮询');
+  const css = readFileSync(join(root, 'styles/main.css'), 'utf8');
+  const toast = css.match(/\.warn-toast\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(toast, /pointer-events:\s*none/);
+  assert.match(css, /\.warn-toast button\s*\{\s*pointer-events:\s*auto/);
+  const settings = readFileSync(join(root, 'js/ui-settings.js'), 'utf8');
+  assert.ok(settings.includes('currentWarning === lastFailedSaveWarning'), '只清除与本次失败完全一致的旧提示');
+  assert.ok(settings.indexOf('currentWarning === lastFailedSaveWarning') < settings.indexOf('closeSettingsModal();', settings.indexOf('currentWarning === lastFailedSaveWarning')));
+});
+
 console.log(`\n========== test-v152 结果：${passed} 通过 ==========`);
 if (process.exitCode) process.exit(process.exitCode);

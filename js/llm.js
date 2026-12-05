@@ -22,6 +22,30 @@ import { extractLookupRequest, lookupLocalContent, removeLookupTags } from './to
 const MAX_SSE_BUFFER_CHARS = 2 * 1024 * 1024;
 const MAX_STREAM_TEXT_CHARS = 512 * 1024;
 
+function responseContentError(choice) {
+  const message = choice?.message;
+  if (!message || typeof message !== 'object') return null;
+  const content = message.content;
+  if (choice?.finish_reason === 'length' && (content == null || content === '')) {
+    const err = new Error('模型只返回了思考内容，正文因长度限制被截断');
+    err.code = 'TRUNCATED_RESPONSE';
+    return err;
+  }
+  if (typeof content === 'string') return null;
+  const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+  const hasRefusal = typeof message.refusal === 'string' && message.refusal.length > 0;
+  let err;
+  if (Array.isArray(content) || hasToolCalls || hasRefusal) {
+    err = new Error('模型返回了多模态、工具调用或其他非纯文本内容，当前聊天暂不支持');
+    err.code = 'UNSUPPORTED_RESPONSE';
+  } else {
+    err = new Error('接口返回数据结构无效：choices[0].message.content 必须是字符串');
+    err.code = 'INVALID_RESPONSE';
+    err.retryable = true;
+  }
+  return err;
+}
+
 // Complete single-line JSON is dispatched eagerly for relays that omit blank separators.
 function createSseParser(onChunk) {
   let acc = '';
@@ -30,6 +54,12 @@ function createSseParser(onChunk) {
   let skipLf = false;
   let data = [];
   let dataChars = 0;
+  let finishReason = '';
+  const verifyCompletion = () => {
+    if (!acc && finishReason === 'length') {
+      throw responseContentError({ message: { content: null }, finish_reason: finishReason });
+    }
+  };
   const checkBuffer = extra => {
     if (dataChars + extra > MAX_SSE_BUFFER_CHARS) {
       throw new Error('流式响应单段缓冲超出安全上限');
@@ -40,7 +70,19 @@ function createSseParser(onChunk) {
       const errMsg = parsed.error.message || (typeof parsed.error === 'string' ? parsed.error : JSON.stringify(parsed.error));
       throw new Error(`流式接口返回异常：${String(errMsg).slice(0, 140)}`);
     }
-    const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content;
+    const choice = parsed?.choices?.[0];
+    if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
+    const deltaHolder = choice?.delta;
+    const messageHolder = choice?.message;
+    const contentHolder = deltaHolder && deltaHolder.content == null && messageHolder?.content != null
+      ? messageHolder
+      : (deltaHolder ?? messageHolder);
+    if (contentHolder && typeof contentHolder === 'object'
+      && (Object.prototype.hasOwnProperty.call(contentHolder, 'content') || contentHolder.tool_calls || contentHolder.refusal)
+      && typeof contentHolder.content !== 'string') {
+      throw responseContentError({ message: contentHolder, finish_reason: choice?.finish_reason });
+    }
+    const delta = contentHolder?.content;
     if (typeof delta !== 'string') return;
     if (acc.length + delta.length > MAX_STREAM_TEXT_CHARS) {
       throw new Error('流式响应正文超出安全长度上限');
@@ -65,6 +107,7 @@ function createSseParser(onChunk) {
     const payload = trimmed.slice(5).replace(/^ /, '');
     if (payload.trim() === '[DONE]') {
       flushEvent();
+      verifyCompletion();
       done = true;
       return;
     }
@@ -101,9 +144,11 @@ function createSseParser(onChunk) {
     }
   };
   const finish = () => {
-    if (done) return;
-    if (tail) { line(tail); tail = ''; }
-    if (!done) flushEvent();
+    if (!done) {
+      if (tail) { line(tail); tail = ''; }
+      if (!done) flushEvent();
+    }
+    verifyCompletion();
   };
   return { line, push, finish, get acc() { return acc; }, get done() { return done; } };
 }
@@ -396,7 +441,8 @@ export async function callLiveLLM(promptOverride, onStreamProgress, isEvent = fa
         throw invalidResponse('缺少 choices[0].message');
       }
       const content = firstChoice.message.content;
-      if (typeof content !== 'string') throw invalidResponse('choices[0].message.content 必须是字符串');
+      const contentError = responseContentError(firstChoice);
+      if (contentError) throw contentError;
       reply = content || EMPTY_REPLY_FALLBACK;
     } else {
       if (contentType.includes('application/json') || /(?:text\/html|application\/xhtml)/.test(contentType)) {
@@ -514,6 +560,32 @@ export function isNetworkDisconnectError(err) {
   return err.name === 'TypeError' || /(failed to fetch|load failed|networkerror|network request failed|connection reset|terminated|socket)/.test(msg);
 }
 
+export function formatChatErrorMessage(err) {
+  const detail = String(err?.message || '未知错误');
+  if (err?.code === 'INVALID_RESPONSE') {
+    return `这次回复的内容格式异常（${detail}）。请点击重试，暂时不用修改 Base URL 或 API Key。`;
+  }
+  if (err?.code === 'TRUNCATED_RESPONSE') {
+    return '模型这次只返回了思考内容，正文被截断。请重试；若持续出现，请关闭深度思考或缩短上下文。';
+  }
+  if (err?.code === 'UNSUPPORTED_RESPONSE') {
+    return '模型返回了当前聊天不支持的纯文本以外内容。请换用纯文本对话模型，或检查中转是否改写了响应。';
+  }
+  if (err?.status === 401 || err?.status === 403) {
+    return `接口鉴权失败（HTTP ${err.status}）。请检查 API Key 是否正确，以及是否有当前模型的使用权限。`;
+  }
+  if (err?.status === 429) {
+    return '接口请求受限（HTTP 429），可能是请求过于频繁或额度不足。自动重试仍未恢复，请稍后再试。';
+  }
+  if (Number(err?.status) >= 500) {
+    return `模型服务暂时异常（HTTP ${err.status}），自动重试仍未恢复，请稍后重试。`;
+  }
+  if (isNetworkDisconnectError(err)) {
+    return `哎呀，接口连不上（${detail}）。请检查网络；若持续失败，再检查 Base URL、Model 或 API Key。`;
+  }
+  return `回复失败（${detail}）。请点击重试；若持续失败，再检查设置或更换模型。`;
+}
+
 function waitUntilVisibleOrAborted(maxWaitMs = 10 * 60 * 1000) {
   if (document.visibilityState === 'visible') return Promise.resolve(true);
   return new Promise(resolve => {
@@ -553,6 +625,7 @@ export async function callLiveLLMWithRetry(promptOverride, onStreamProgress, isE
   let transientRetries = 0;
   let networkRetries = 0;
   let emptyRetries = 0;
+  let responseShapeRetries = 0;
   let searchUsed = false;
   let extraContextNote = '';
   let lastErr = null;
@@ -602,6 +675,11 @@ export async function callLiveLLMWithRetry(promptOverride, onStreamProgress, isE
         throw vErr;
       }
       if (err.name === 'AbortError') throw err;
+      if (err.code === 'INVALID_RESPONSE' && err.retryable === true && responseShapeRetries < 1) {
+        responseShapeRetries++;
+        await sleep(400);
+        continue;
+      }
       if (!err?.isTimeout && (runtime.replyAbortRequested || runtime.activeAbortController?.signal?.aborted)) {
         const abErr = new Error('已取消请求');
         abErr.name = 'AbortError';
