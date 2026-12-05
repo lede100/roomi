@@ -485,6 +485,99 @@ await runCase('optional settings labels preserve defaults and chat submission', 
     && r.authorization === 'Bearer optional-fixture-key' && JSON.parse(r.body).model === chatModel));
 });
 
+await runCase('global save never commits unopened or discarded companion autoReact controls', {
+  scope: '真实主页独立保存、冷启动与放弃草稿后全局保存；断言运行态及重载后的存档'
+}, async page => {
+  const openAppearance = async () => {
+    await page.locator('#companionNameDisplay').click();
+    await page.locator('#companionHomeModal.show').waitFor();
+    await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
+    if (!(await page.locator('#accCharAdvanced').evaluate(el => el.open))) await page.locator('#accCharAdvanced > summary').click();
+  };
+  const readAutoReact = () => page.evaluate(async () => (await import('/js/state.js')).runtime.state.settings.autoReact);
+  await openAppearance();
+  await page.locator('#cfgAutoReact').uncheck();
+  await page.locator('#saveCompanionAppearanceBtn').click();
+  await page.waitForFunction(() => document.getElementById('profileAppearanceStatus').textContent === '已保存');
+  assert.equal(await readAutoReact(), false, '主页独立保存仍提交开关');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => typeof document.getElementById('openSettingsBtn')?.onclick === 'function');
+  assert.equal(await readAutoReact(), false);
+  assert.equal(await page.locator('#cfgAutoReact').isChecked(), true, '冷启动隐藏主页控件仍为 HTML 默认值');
+  await openSettings(page, 'data');
+  await page.locator('#saveSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+  assert.equal(await readAutoReact(), false, '从未打开主页也不会被全局保存覆盖');
+
+  await openAppearance();
+  await page.locator('#cfgAutoReact').check();
+  await page.locator('#closeCompanionHomeBtn').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.locator('#appDialogConfirmBtn').click();
+  await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#cfgAutoReact').isChecked(), true, '放弃的 DOM 草稿用于复现污染');
+  await openSettings(page, 'data');
+  await page.locator('#saveSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+  assert.equal(await readAutoReact(), false, '全局保存不提交放弃的主页草稿');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => typeof document.getElementById('openSettingsBtn')?.onclick === 'function');
+  assert.equal(await readAutoReact(), false, '上述两次全局保存均不污染存档');
+});
+
+await runCase('character creation close paths keep the original page and invalidate pending generation', {
+  fixtures: [capacitorFixture],
+  scope: '真实关闭按钮、遮罩、Escape、模拟 Android 返回与模板/生成成功；本地延迟生成响应验证令牌失效'
+}, async page => {
+  await page.evaluate(base => import('/js/state.js').then(({ runtime }) => {
+    Object.assign(runtime.state.settings, { utilityBaseUrl: base, utilityApiKey: 'fixture-key', utilityModel: 'fixture-create' });
+  }), localA('/create-close/v1'));
+  await page.locator('.tab-btn[data-tab="1"]').click();
+  const initialCount = await page.evaluate(async () => (await import('/js/state.js')).runtime.state.characters.length);
+  const closePaths = [
+    () => page.locator('#backToEditBtn').click(),
+    () => page.locator('#characterCreateModal').click({ position: { x: 2, y: 2 } }),
+    () => page.keyboard.press('Escape'),
+    () => page.evaluate(() => window.__fireCap('backButton', {}))
+  ];
+  const assertClosed = async () => {
+    await page.locator('#characterCreateModal.show').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#companionHomeModal.show').count(), 0, '关闭不跳转主页');
+    assert.equal(await page.locator('.tab-btn.active').getAttribute('data-tab'), '1', '回到原看板页');
+  };
+  for (const close of closePaths) {
+    await page.locator('#newCharacterBtn').click();
+    await page.locator('#characterCreateModal.show').waitFor();
+    assert.equal((await page.locator('#backToEditBtn').textContent()).trim(), '关闭');
+    const gate = holdNext('/create-close/v1/chat/completions', { choices: [{ message: { content: JSON.stringify({ name: '迟到角色', persona: '迟到', greeting: '迟到' }) } }] });
+    await page.locator('#gbGenerateBtn').click();
+    await withTimeout(gate.arrived, 'generation before close');
+    await close();
+    await assertClosed();
+    await page.locator('#newCharacterBtn').click();
+    await page.locator('#characterCreateModal.show').waitFor();
+    const response = page.waitForResponse(r => r.url() === localA('/create-close/v1/chat/completions'));
+    gate.open();
+    await response;
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(async () => (await import('/js/state.js')).runtime.state.characters.length), initialCount, '关闭重开后迟到生成不建卡');
+    assert.equal(await page.locator('#characterCreateModal.show').count(), 1, '旧结果不关闭新会话');
+    await page.locator('#backToEditBtn').click();
+    await assertClosed();
+  }
+  await page.locator('#newCharacterBtn').click();
+  await page.locator('#charTplPicker [data-char-tpl]').first().click();
+  await assertClosed();
+  assert.equal(await page.evaluate(async () => (await import('/js/state.js')).runtime.state.characters.length), initialCount + 1);
+  await page.evaluate(async () => {
+    Object.assign((await import('/js/state.js')).runtime.state.settings, { apiKey: '', utilityApiKey: '' });
+  });
+  await page.locator('#newCharacterBtn').click();
+  await page.locator('#gbGenerateBtn').click();
+  await assertClosed();
+  assert.equal(await page.evaluate(async () => (await import('/js/state.js')).runtime.state.characters.length), initialCount + 2, '离线创建成功仍关闭自身');
+});
+
 await runCase('widget more menu interactions preserve frames and state', {
   fixtures: [capacitorFixture],
   scope: '真实模板/更多/源码/上移/刷新/移除 UI；关闭自动回应以隔离菜单测试，返回键通过既有 Capacitor fixture 模拟，非真实 Android'
@@ -692,6 +785,8 @@ await runCase('SS-03 auto-lock keeps an existing ordinary dialog behind PIN', {
   await clickPin(page, '2468');
   await page.locator('#saveSettingsBtn').click();
   await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
+  await page.locator('#companionNameDisplay').click();
+  await page.locator('#companionHomeModal.show').waitFor();
   await page.evaluate(async () => {
     const { showConfirm } = await import('./js/ui-dialog.js');
     window.__ordinaryDialog = { settled: false, result: null };
@@ -727,6 +822,9 @@ await runCase('SS-03 auto-lock keeps an existing ordinary dialog behind PIN', {
   });
   await page.waitForTimeout(120);
   assert(await page.evaluate(() => !window.__ordinaryDialog.settled && document.getElementById('privacyLockOverlay').contains(document.activeElement)));
+  await page.keyboard.press('Escape');
+  assert(await page.evaluate(() => !window.__ordinaryDialog.settled && document.getElementById('appDialogBackdrop').classList.contains('show')), 'PIN 根层 Escape 不关闭底层确认框');
+  assert.equal(await page.locator('#companionHomeModal.show').count(), 1);
   await page.evaluate(() => document.getElementById('privacyCurtain').classList.remove('show'));
   await keyboardUnlock(page, '2468');
   assert(await page.evaluate(() => !document.getElementById('appDialogBackdrop').inert));
@@ -735,6 +833,21 @@ await runCase('SS-03 auto-lock keeps an existing ordinary dialog behind PIN', {
     closeActiveDialog();
   });
   await page.waitForFunction(() => window.__ordinaryDialog.settled);
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: false }));
+  await page.evaluate(() => window.__advanceClock(46000));
+  await page.evaluate(() => window.__fireCap('appStateChange', { isActive: true }));
+  await page.locator('#privacyLockOverlay.show').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#companionHomeModal.show').count(), 1, '无确认框时 Escape 也不关闭底层主页');
+  assert(await page.evaluate(async () => (await import('/js/ui-bridge.js')).ui.isPrivacyLocked()));
+  await page.locator('#pinForgotBtn').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.waitForFunction(() => document.getElementById('appDialogBackdrop').contains(document.activeElement));
+  await page.keyboard.press('Escape');
+  await page.locator('#appDialogBackdrop.show').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#privacyLockOverlay.show').count(), 1, '锁屏授权重置确认框可用 Escape 取消但不解锁');
+  await keyboardUnlock(page, '2468');
+  assert.equal(await page.locator('#companionHomeModal.show').count(), 1, '取消重置保留原主页');
 });
 
 await runCase('SS-01 image model key endpoint isolation', {
@@ -908,6 +1021,69 @@ await runCase('SS-06 TTS preview normal, stale config, close and reset', {
   assert(audio.created.length >= 3);
   for (const url of audio.created.slice(1)) assert(audio.revoked.includes(url), `stale audio URL not revoked: ${url}`);
 });
+
+for (const operation of ['import', 'reset']) {
+  await runCase(`${operation} authorized completion closes settings internally without unlocking PIN`, {
+    fixtures: [capacitorFixture],
+    scope: '真实导入/重置确认后暂停 StorageAdapter 写入；模拟后台自动锁屏；验证普通关闭拒绝及内部令牌/高度清理'
+  }, async page => {
+    await openSettings(page, 'data');
+    await page.locator('#accInteraction > summary').click();
+    await page.locator('#setPrivacyPinBtn').click();
+    await clickPin(page, '2468');
+    await page.locator('#saveSettingsBtn').click();
+    await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+    await openSettings(page, 'data');
+    const payload = await page.evaluate(async operation => {
+      const { runtime } = await import('/js/state.js');
+      const { StorageAdapter } = await import('/js/storage.js');
+      const method = operation === 'import' ? 'set' : 'remove';
+      const original = StorageAdapter[method];
+      const gate = new Promise(resolve => { window.__releaseReplacement = resolve; });
+      window.__replacementArrived = false;
+      StorageAdapter[method] = async (...args) => {
+        if (!runtime.libraryMutationBusy) return original(...args);
+        StorageAdapter[method] = original;
+        window.__replacementArrived = true;
+        await gate;
+        return original(...args);
+      };
+      return JSON.stringify(runtime.state);
+    }, operation);
+    if (operation === 'import') {
+      await page.setInputFiles('#importFileInput', { name: 'settings-close.json', mimeType: 'application/json', buffer: Buffer.from(payload) });
+    } else {
+      await page.locator('#resetAllBtn').click();
+    }
+    await page.locator('#appDialogBackdrop.show').waitFor();
+    await page.locator('#appDialogConfirmBtn').click();
+    await page.waitForFunction(() => window.__replacementArrived);
+    await page.evaluate(() => window.__fireCap('appStateChange', { isActive: false }));
+    await page.evaluate(() => window.__advanceClock(46000));
+    await page.evaluate(() => window.__fireCap('appStateChange', { isActive: true }));
+    await page.locator('#privacyLockOverlay.show').waitFor();
+    const token = await page.evaluate(async () => {
+      const { runtime } = await import('/js/state.js');
+      const { ui } = await import('/js/ui-bridge.js');
+      document.querySelector('#settingsModal .modal-sheet').style.setProperty('--settings-sheet-height', '320px');
+      const token = runtime.settingsSessionToken;
+      return { token, result: ui.closeSettingsModal({ force: true }), after: runtime.settingsSessionToken,
+        exposed: typeof ui.closeSettingsAfterLibraryReplacement };
+    });
+    assert.equal(token.result, false, '公共关闭不能用 force 绕过隐私锁');
+    assert.equal(token.after, token.token, '普通关闭拒绝时不失效令牌');
+    assert.equal(token.exposed, 'undefined', '内部收尾不暴露为普通 UI 入口');
+    assert.equal(await page.locator('#settingsModal.show').count(), 1);
+    assert.equal(await page.locator('#settingsModal .modal-sheet').evaluate(el => el.style.getPropertyValue('--settings-sheet-height')), '320px');
+    await page.evaluate(() => window.__releaseReplacement());
+    await page.waitForFunction(async () => !(await import('/js/state.js')).runtime.libraryMutationBusy);
+    await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+    assert(await page.evaluate(async before => (await import('/js/state.js')).runtime.settingsSessionToken > before, token.token), '成功收尾失效设置会话');
+    assert.equal(await page.locator('#settingsModal .modal-sheet').evaluate(el => el.style.getPropertyValue('--settings-sheet-height')), '');
+    assert(await page.evaluate(async () => (await import('/js/ui-bridge.js')).ui.isPrivacyLocked() && document.getElementById('appShell').inert), '内部关闭不能授予解锁权限');
+    assert.equal(await page.locator('#privacyLockOverlay.show').count(), 1);
+  });
+}
 
 await runCase('SS-03 simulated Android back uses settings close lifecycle', {
   fixtures: [capacitorFixture],

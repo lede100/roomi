@@ -78,7 +78,7 @@ export function pruneDailyLogs(dailyLogs, keepDays = 30, now = Date.now()) {
 
 export function formatShortDate(ts) {
   const n = timestamp(ts, NaN);
-  if (!Number.isFinite(n)) return '';
+  if (!Number.isFinite(n) || n <= 0) return '';
   const d = new Date(n);
   return Number.isFinite(d.getTime()) ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}` : '';
 }

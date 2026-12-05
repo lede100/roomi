@@ -93,7 +93,7 @@ export function initSettingsChar(ctx) {
     if (creating) {
       ctx.fns.closeSettingsModal?.(); syncGenderPickerUI('gbGenderPicker', draft.gbGender || '');
       $('gbGenerateBtn').disabled = false; refreshNewAvatar();
-    } else ui.openCompanionHome?.();
+    }
   }
   $('backToEditBtn').onclick = () => setCompanionSubView('edit');
   $('characterCreateModal').addEventListener('click', e => { if (e.target === e.currentTarget) setCompanionSubView('edit'); });

@@ -2,6 +2,9 @@
 // 覆盖：R-01 方括号发图 / R-02 音频 MIME / R-03 删消息后游标 / R-09 坏存档 / R-13 亲密度取整
 // 用法：node scripts/test-fixes-142.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { runInThisContext, runInNewContext } from 'node:vm';
 
 // ---------- 最小垫片 ----------
 const store = new Map();
@@ -235,6 +238,139 @@ section('F. v1.7.1 辅助导入结构与优先级');
     ];
     assert.deepEqual(matchWorldbookEntries(entries, 'aux', '', 2, 100).map(e => e.name), ['五', '零']);
   });
+}
+
+section('G. DOCX Worker ready 握手与启动兼容降级（全 mock）');
+{
+  const require = createRequire(import.meta.url);
+  const fflateModule = { exports: {} };
+  const fflateSource = readFileSync(new URL('../vendor/fflate.min.js', import.meta.url), 'utf8');
+  runInThisContext(`(function(module, exports, require) {\n${fflateSource}\n})`, { filename: 'fflate.min.js' })(fflateModule, fflateModule.exports, require);
+  window.fflate = fflateModule.exports;
+  const { readLocalDocumentFile } = await import('../js/file-reader.js');
+  const original = { Worker: globalThis.Worker, create: URL.createObjectURL, revoke: URL.revokeObjectURL,
+    set: globalThis.setTimeout, clear: globalThis.clearTimeout, mammoth: window.mammoth };
+  const zip = window.fflate.zipSync({ 'word/document.xml': new TextEncoder().encode('<document>bounded</document>') });
+  const oversizedZip = window.fflate.zipSync(Object.fromEntries(Array.from({ length: 513 }, (_, i) => [`entry${i}`, new Uint8Array([1])])));
+  const scenarios = ['no-worker', 'no-url', 'create-url-failure', 'worker-constructor-failure', 'import-failure',
+    'missing-mammoth', 'startup-error-event', 'success', 'parse-failure', 'parse-error-event', 'parse-timeout', 'startup-timeout', 'zip-budget'];
+  try {
+    for (const mode of scenarios) {
+      try {
+        const bytes = mode === 'zip-budget' ? oversizedZip : zip;
+        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        let fallbackCalls = 0, imports = 0, parses = 0, constructions = 0, created = 0, revoked = 0, terminated = 0, transfers = 0;
+        let sourceBlob, ready = false, timeout, worker;
+        const timeoutHandle = {};
+        const fallback = ['no-worker', 'no-url', 'create-url-failure', 'worker-constructor-failure', 'import-failure', 'missing-mammoth', 'startup-error-event'].includes(mode);
+        window.mammoth = { extractRawText: async ({ arrayBuffer }) => {
+          fallbackCalls++;
+          assert.equal(arrayBuffer, buffer, '降级必须拿到原始缓冲区');
+          assert.deepEqual(new Uint8Array(arrayBuffer), bytes, '启动失败不能先转让/损坏缓冲区');
+          return { value: '兼容解析成功' };
+        } };
+        URL.createObjectURL = blob => {
+          if (mode === 'create-url-failure') throw new Error('object URLs unsupported');
+          created++; sourceBlob = blob; return 'blob:controlled-docx';
+        };
+        URL.revokeObjectURL = url => { assert.equal(url, 'blob:controlled-docx'); revoked++; };
+        globalThis.setTimeout = (fn, ms, ...args) => {
+          if (ms === 20000) { timeout = fn; return timeoutHandle; }
+          return original.set(fn, ms, ...args);
+        };
+        globalThis.clearTimeout = handle => {
+          if (handle === timeoutHandle) timeout = null;
+          else original.clear(handle);
+        };
+        globalThis.Worker = class {
+          constructor(url) {
+            constructions++;
+            assert.equal(url, 'blob:controlled-docx');
+            if (mode === 'worker-constructor-failure') throw new Error('Worker unsupported');
+            worker = this;
+          }
+          async boot() {
+            if (mode === 'startup-timeout') return;
+            if (mode === 'startup-error-event') {
+              this.onerror({ message: 'worker script blocked', preventDefault() {} }); return;
+            }
+            const self = {};
+            this.scope = self;
+            const sandbox = {
+              self,
+              importScripts(url) {
+                imports++;
+                assert.match(url, /vendor\/mammoth\.browser\.min\.js$/);
+                if (mode === 'import-failure') throw new Error('importScripts blocked');
+                if (mode === 'missing-mammoth') return;
+                self.mammoth = { extractRawText: async ({ arrayBuffer }) => {
+                  parses++;
+                  assert.deepEqual(new Uint8Array(arrayBuffer), bytes);
+                  if (mode === 'parse-failure') throw new Error('invalid document XML');
+                  if (mode === 'parse-timeout') return new Promise(() => {});
+                  return { value: 'Worker 解析成功' };
+                } };
+              },
+              postMessage: data => {
+                if (data.ready) {
+                  assert.equal(typeof self.onmessage, 'function', 'ready 必须晚于处理器安装');
+                  assert.equal(imports, 1);
+                  assert.equal(transfers, 0);
+                  assert.equal(buffer.byteLength, bytes.byteLength);
+                  ready = true;
+                }
+                this.onmessage({ data });
+              }
+            };
+            // 执行生产生成的 Worker 脚本，仅 importScripts/Mammoth/通信由测试控制。
+            runInNewContext(await sourceBlob.text(), sandbox, { timeout: 1000 });
+          }
+          postMessage(value, transfer) {
+            assert.equal(ready, true, '禁止 ready 前转移');
+            assert.equal(value, buffer); assert.deepEqual(transfer, [buffer]);
+            transfers++;
+            const received = structuredClone(value, { transfer });
+            assert.equal(buffer.byteLength, 0, '成功 ready 后必须实际转移唯一缓冲区');
+            if (mode === 'parse-error-event') this.onerror({ message: 'parser crashed', preventDefault() {} });
+            else void this.scope.onmessage({ data: received });
+          }
+          terminate() { terminated++; }
+        };
+        if (mode === 'no-worker') globalThis.Worker = undefined;
+        if (mode === 'no-url') URL.createObjectURL = undefined;
+        const run = readLocalDocumentFile({ name: 'fixture.docx', size: bytes.byteLength, arrayBuffer: async () => buffer });
+        const outcome = run.then(value => ({ value }), error => ({ error }));
+        // file.arrayBuffer 是异步的；给生产代码安装完 Worker 监听器。
+        await Promise.resolve();
+        if (worker) await worker.boot();
+        if (mode.endsWith('timeout')) { assert.equal(typeof timeout, 'function'); timeout(); }
+        const { value, error } = await outcome;
+        if (fallback || mode === 'success') {
+          assert.equal(error, undefined);
+          assert.equal(value.text, fallback ? '兼容解析成功' : 'Worker 解析成功');
+        } else {
+          assert.ok(error, mode);
+          if (mode.endsWith('timeout')) assert.equal(error.name, 'TimeoutError');
+          else assert.match(error.message, mode === 'zip-budget' ? /ZIP 安全校验未通过/ : /解析失败/);
+        }
+        assert.equal(fallbackCalls, fallback ? 1 : 0, '文档解析失败或超时不得主线程重试');
+        assert.equal(transfers, ['success', 'parse-failure', 'parse-error-event', 'parse-timeout'].includes(mode) ? 1 : 0);
+        assert.equal(terminated, worker ? 1 : 0);
+        assert.equal(revoked, created);
+        assert.ok(timeout == null, '必须清理截止定时器');
+        if (mode === 'zip-budget') { assert.equal(constructions, 0); assert.equal(imports, 0); assert.equal(parses, 0); }
+        passed++; console.log(`  PASS DOCX ${mode}`);
+      } catch (err) {
+        failed++; console.error(`  FAIL DOCX ${mode}: ${err.stack}`);
+      }
+    }
+  } finally {
+    if (original.Worker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = original.Worker;
+    URL.createObjectURL = original.create; URL.revokeObjectURL = original.revoke;
+    globalThis.setTimeout = original.set; globalThis.clearTimeout = original.clear;
+    window.mammoth = original.mammoth;
+  }
 }
 
 console.log(`\n========== test-fixes-142 结果：${passed} 通过 / ${failed} 失败 ==========`);

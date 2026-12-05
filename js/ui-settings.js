@@ -211,6 +211,7 @@ export function initSettingsUI() {
   Object.assign(ctx.fns, {
     applyTheme,
     closeSettingsModal,
+    closeSettingsAfterLibraryReplacement: finishSettingsClose,
     switchSettingsTab,
     syncSaveRowVisibility,
     syncSettingsAccordionBadges,
@@ -417,6 +418,10 @@ export function initSettingsUI() {
 
   function closeSettingsModal() {
     if (ui.isPrivacyLocked?.()) return false;
+    return finishSettingsClose();
+  }
+
+  function finishSettingsClose() {
     settingsSessionToken++;
     runtime.settingsSessionToken = settingsSessionToken;
     model.invalidateOperations?.();
@@ -514,7 +519,6 @@ export function initSettingsUI() {
     // v1.3.1 #6：保存前统一向下取整到 32 的倍数，避免 900 这类值存进去、到后端才被 parse_size 拒
     runtime.state.settings.imgCustomSize = normalizeImgCustomSize(model.els.cfgImgCustomSize?.value || '');
     runtime.state.settings.debounceSend = $('cfgDebounceSend').checked;
-    runtime.state.settings.autoReact = $('cfgAutoReact').checked;
     runtime.state.settings.autoGreetOnOpen = $('cfgAutoGreet').checked;
     runtime.state.settings.dailyNotify = $('cfgDailyNotify').checked;
     runtime.state.settings.notifyMorning = $('cfgNotifyMorning').value || '08:30';

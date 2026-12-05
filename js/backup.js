@@ -3,6 +3,7 @@ import { todayKey } from './utils.js';
 import { pruneDailyLogs } from './workspace.js';
 import {
   isMediaRef,
+  getMediaReferenceSlots,
   isSafeMediaId,
   extractMediaId,
   readMediaAsBytesStrict,
@@ -491,78 +492,22 @@ export function summarizeBackupData(data) {
   return { charCount, msgCount, imgCount, memCount, widgetCount, hasApiKey, hasImgApiKey };
 }
 
-// Budget-aware ordering: profile assets first, then chat photos newest → oldest, so a 40MB cap
-// drops the oldest pictures instead of the ones the user just sent.
 function collectMediaRefsByPriority(copy) {
-  const ordered = [];
-  const seen = new Set();
-  const push = ref => {
-    if (!isMediaRef(ref) || seen.has(ref)) return;
-    seen.add(ref);
-    ordered.push(ref);
-  };
-  push(copy?.settings?.avatarImage);
-  push(copy?.settings?.refImage);
-  push(copy?.settings?.wallpaper);
-  for (const s of (copy?.stickers || [])) push(s?.dataUrl);
-  for (const c of (copy?.characters || [])) {
-    push(c?.avatarImage);
-    push(c?.refImage);
-    push(c?.wallpaper);
-    if (c?.emotionAvatars && typeof c.emotionAvatars === 'object') Object.values(c.emotionAvatars).forEach(push);
-  }
-
-  const items = [];
-  const addList = list => {
-    // 脏群聊/分支不能因普通对象不可迭代而拖垮整库文字备份；导入边界会明确拒绝，
-    // 这里仍对旧库或外部调用保持 fail-safe。
-    if (!Array.isArray(list)) return;
-    for (const m of list) {
-      if (!m) continue;
-      const at = Number(m.createdAt) || 0;
-      if (isMediaRef(m.image)) items.push({ ref: m.image, at });
-      if (isMediaRef(m.stickerImg)) items.push({ ref: m.stickerImg, at });
-      // v1.4.2 R-02：语音条之前完全没进打包列表，备份里当然没有 mp3
-      if (isMediaRef(m.voiceUrl)) items.push({ ref: m.voiceUrl, at });
-    }
-  };
-  for (const c of (copy?.characters || [])) {
-    addList(c?.messages);
-    for (const b of (c?.branches || [])) addList(b?.messages);
-  }
-  for (const g of (copy?.groups || [])) addList(g?.messages);
-  for (const mo of (copy?.moments || [])) {
-    if (mo && isMediaRef(mo.image)) items.push({ ref: mo.image, at: Number(mo.createdAt || mo.at) || 0 });
-  }
-  items.sort((a, b) => b.at - a.at);
-  for (const it of items) push(it.ref);
-  return ordered;
+  return [...new Set(getMediaReferenceSlots(copy)
+    .map(({ target, key }) => target[key]).filter(isMediaRef))];
 }
 
-async function inlineMediaRefsForJsonFallback(obj, skippedMediaIds = new Set()) {
-  if (!obj) return obj;
-  if (typeof obj === 'string') {
-    if (isMediaRef(obj)) {
-      // null 才代表媒体确实不存在；IDB / 文件系统异常由 strict reader 上抛，整份备份必须中止。
-      const item = await readMediaAsBytesStrict(obj);
-      if (item?.bytes?.length) return `data:${item.mime || mimeFromExt(item.ext)};base64,${bytesToBase64(item.bytes)}`;
-      skippedMediaIds.add(extractMediaId(obj) || obj.slice(6));
-      return obj;
-    }
-    return obj;
-  }
-  if (Array.isArray(obj)) {
-    for (let i = 0; i < obj.length; i++) {
-      obj[i] = await inlineMediaRefsForJsonFallback(obj[i], skippedMediaIds);
-    }
-    return obj;
-  }
-  if (typeof obj === 'object') {
-    for (const k of Object.keys(obj)) {
-      obj[k] = await inlineMediaRefsForJsonFallback(obj[k], skippedMediaIds);
+async function inlineMediaRefsForJsonFallback(copy, skippedMediaIds = new Set()) {
+  for (const { target, key } of getMediaReferenceSlots(copy)) {
+    const ref = target[key];
+    if (!isMediaRef(ref)) continue;
+    const item = await readMediaAsBytesStrict(ref);
+    if (item?.bytes?.length) {
+      target[key] = `data:${item.mime || mimeFromExt(item.ext)};base64,${bytesToBase64(item.bytes)}`;
+    } else {
+      skippedMediaIds.add(extractMediaId(ref) || ref.slice(6));
     }
   }
-  return obj;
 }
 
 const NON_SECRET_KEY_SETTINGS = new Set([

@@ -124,9 +124,11 @@ export async function curateCharacter(charId = runtime.state.activeCharId, { for
     if (!unchanged()) return null;
     const data = parseJsonLoose(raw);
     if (!data || !Array.isArray(data.dailyAppend) || !data.dailyAppend.every(v => typeof v === 'string') ||
-        typeof data.memoryPatch !== 'string' || typeof data.diffHint !== 'string') return null;
+        typeof data.memoryPatch !== 'string') return null;
     const dailyAppend = data.dailyAppend.map(v => v.trim()).filter(Boolean);
     const memoryPatch = data.memoryPatch.trim().slice(0, 2400);
+    const diffHint = !memoryPatch && data.diffHint == null ? '' : data.diffHint;
+    if (typeof diffHint !== 'string') return null;
     char.dailyLogs = pruneDailyLogs(char.dailyLogs);
     if (dailyAppend.length) {
       const key = dateKey();
@@ -137,13 +139,13 @@ export async function curateCharacter(charId = runtime.state.activeCharId, { for
       char.dailyLogs[key] = dailyLog.slice(0, 1200);
     }
     if (memoryPatch) {
-      char.memoryMdPending = { content: memoryPatch, diffHint: data.diffHint.trim().slice(0, 300), createdAt: Date.now() };
+      char.memoryMdPending = { content: memoryPatch, diffHint: diffHint.trim().slice(0, 300), createdAt: Date.now() };
     }
     setLastCuratedMsgId(char, batch[batch.length - 1].id);
     char.lastCuratedAt = Date.now();
     scheduleSave({ charId });
     if (pending.length - batch.length >= MIN_MESSAGES) armCuration(charId, QUIET_MS);
-    return { dailyAppend, memoryPatch, diffHint: data.diffHint, lastCuratedMsgId: getLastCuratedMsgId(char) };
+    return { dailyAppend, memoryPatch, diffHint, lastCuratedMsgId: getLastCuratedMsgId(char) };
   } catch {
     return null;
   } finally {

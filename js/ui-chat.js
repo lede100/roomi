@@ -138,10 +138,26 @@ export function initChatUI() {
       btn.appendChild(mark);
       btn.onclick = () => {
         charQuickMenu.classList.remove('show');
+        companionSwitcherBtn.setAttribute('aria-expanded', 'false');
         ui.switchCharacter?.(c.id);
       };
       charQuickMenu.appendChild(btn);
     });
+    const createBtn = document.createElement('button');
+    createBtn.type = 'button';
+    createBtn.id = 'newCharacterBtn';
+    createBtn.className = 'char-quick-item char-quick-create';
+    createBtn.textContent = '+ 新建角色';
+    createBtn.onclick = e => {
+      e.stopPropagation();
+      if (ui.isPrivacyLocked?.()) return;
+      clearTimeout(avatarOpenTimer);
+      lastAvatarTapTime = 0;
+      charQuickMenu.classList.remove('show');
+      companionSwitcherBtn.setAttribute('aria-expanded', 'false');
+      ui.setCompanionSubView?.('create');
+    };
+    charQuickMenu.appendChild(createBtn);
     appendGroupsToQuickMenu(charQuickMenu);
   }
 
@@ -152,6 +168,7 @@ export function initChatUI() {
     if (runtime.state.activeGroupId) return;
     e.stopPropagation();
     charQuickMenu.classList.remove('show');
+    companionSwitcherBtn.setAttribute('aria-expanded', 'false');
     clearTimeout(avatarOpenTimer);
     const now = Date.now();
     if (now - lastAvatarTapTime < 340) {
@@ -175,23 +192,6 @@ export function initChatUI() {
       if (runtime.state.activeCharId === charId && !runtime.state.activeGroupId) ui.openCompanionHome?.();
     }, 340);
   });
-  companionNameDisplay.addEventListener('click', e => {
-    if (runtime.state.activeGroupId) return;
-    e.stopPropagation();
-    clearTimeout(avatarOpenTimer);
-    charQuickMenu.classList.remove('show');
-    ui.openCompanionHome?.();
-  });
-
-  document.getElementById('newCharacterBtn').onclick = e => {
-    e.stopPropagation();
-    if (ui.isPrivacyLocked?.()) return;
-    clearTimeout(avatarOpenTimer);
-    lastAvatarTapTime = 0;
-    charQuickMenu.classList.remove('show');
-    ui.setCompanionSubView?.('create');
-  };
-
   companionSwitcherBtn.onclick = e => {
     e.stopPropagation();
     clearTimeout(avatarOpenTimer);
@@ -204,11 +204,13 @@ export function initChatUI() {
       charQuickMenu.style.top = `${anchor.bottom - shell.top + 8}px`;
     }
     charQuickMenu.classList.toggle('show', willOpen);
+    companionSwitcherBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     if (willOpen) requestAnimationFrame(() => charQuickMenu.querySelector('.char-quick-item.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
   };
   document.addEventListener('click', e => {
     if (charQuickMenu.classList.contains('show') && !charQuickMenu.contains(e.target) && !companionSwitcherBtn.contains(e.target)) {
       charQuickMenu.classList.remove('show');
+      companionSwitcherBtn.setAttribute('aria-expanded', 'false');
     }
   });
 

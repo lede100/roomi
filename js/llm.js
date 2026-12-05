@@ -472,6 +472,8 @@ export async function callLiveLLM(promptOverride, onStreamProgress, isEvent = fa
       if (transportDone) break;
     }
   } catch (streamErr) {
+    // Abort this response only after TimeoutError wins the read race.
+    if (streamErr?.isTimeout) { try { res.__abort?.(); } catch {} }
     if (
       isCapacitorNative &&
       useStream &&
@@ -939,8 +941,8 @@ render();
   }
 
   if (/拍照|照片|自拍|画一张|发一张图|生图|修图|换装/.test(userText || '')) {
-    return `现在还是离线演示模式哦～|||点上方蓝色横条填上对话 Key 和魔搭生图 Token，我就能随时给你拍照片或按你说的改图啦。`;
+    return `现在还是离线演示模式哦～|||点右上角「设置」填写对话 Key，并配置生图 Key 或魔搭 Token，我就能给你拍照片或按你说的改图啦。`;
   }
 
-  return `我在听呢。|||现在是零配置演示模式——点上方「第一步」填好 API Key 就能解锁真 AI 伴侣，也可以先点下方快捷标签试试现做组件。`;
+  return `我在听呢。|||现在是零配置演示模式——点右上角「设置」填写 API Key 就能开始真实对话，也可以先从右侧「TA的家」的组件入口试试现做组件。`;
 }

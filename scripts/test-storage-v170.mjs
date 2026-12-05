@@ -144,6 +144,45 @@ try {
     assert.deepEqual(out, { initial: true, first: false, duplicate: false, recovered: true, unchanged: true, attempts: 2, failures: 0 });
   });
 
+  await runCase('前序失败后排队的新提交成功时，返回值与真实 IndexedDB 一致', async page => {
+    const out = await page.evaluate(async () => {
+      const { runtime, cancelPendingSavesAndWait, scheduleSave, flushSaveNow } = await import('/js/state.js');
+      const { StorageAdapter } = await import('/js/storage.js');
+      const { dbGet, DB_STORES } = await import('/js/db.js');
+      await cancelPendingSavesAndWait();
+      const originalSet = StorageAdapter.set;
+      let release, signalStarted;
+      const gate = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => { signalStarted = resolve; });
+      let attempts = 0;
+      StorageAdapter.set = async (...args) => {
+        if (++attempts === 1) {
+          signalStarted();
+          await gate;
+          throw new Error('controlled first-save failure');
+        }
+        return originalSet(...args);
+      };
+      try {
+        runtime.state.settings.userName = 'first';
+        scheduleSave({ all: true });
+        const first = flushSaveNow();
+        await started;
+        runtime.state.settings.userName = 'second';
+        scheduleSave({ all: true });
+        const second = flushSaveNow({ force: true, all: true });
+        release();
+        const results = await Promise.all([first, second]);
+        const stored = await dbGet(DB_STORES.META, 'root_v2');
+        return { results, attempts, persisted: stored.settings.userName, unchanged: await flushSaveNow() };
+      } finally {
+        release();
+        StorageAdapter.set = originalSet;
+      }
+    });
+    assert.deepEqual(out, { results: [false, true], attempts: 2, persisted: 'second', unchanged: true });
+  });
+
   await runCase('S-STORAGE-02 冷启动损坏读失败后，全量写按实际旧键权威清除角色与消息', async page => {
     const out = await page.evaluate(async () => {
       const { runtime, cancelPendingSavesAndWait } = await import('/js/state.js');
@@ -417,6 +456,53 @@ try {
       return [...(await readMediaAsBytesStrict('media:local-only.png')).bytes];
     });
     assert.deepEqual(localBytes, [9, 8, 7]);
+  });
+
+  await runCase('ZIP 导入允许 media: 自由文本且保持原文', async page => {
+    const zip = await page.evaluate(async () => {
+      const { defaultState } = await import('/js/state.js');
+      const { buildBackupPackage } = await import('/js/backup.js');
+      const state = defaultState();
+      state.settings.autoBackup = false;
+      state.settings.autoGreetOnOpen = false;
+      state.settings.userMd = 'media: test';
+      const char = state.characters[0];
+      char.soulMd = 'media:123';
+      char.memoryMd = 'media: test';
+      char.messages = [
+        { id: 'literal-invalid', role: 'user', text: 'media: test' },
+        { id: 'literal-valid', role: 'assistant', text: 'media:123' }
+      ];
+      char.branches = [{ id: 'main', messages: char.messages }];
+      char.activeBranchId = 'main';
+      char.widgets = [{ id: 'literal-widget', title: 'literal', html: 'media: test' }];
+      state.messages = char.messages;
+      state.widgets = char.widgets;
+      state.worldbook = [{ id: 'literal-world', scope: 'global', name: 'literal', keys: ['literal'], content: 'media: test' }];
+      const result = await buildBackupPackage(state, { includeKeys: false });
+      return Array.from(result.zipBytes);
+    });
+    await page.setInputFiles('#importFileInput', { name: 'literal-media.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+    await confirmImport(page);
+    await poll(page, () => document.getElementById('warnToastText').textContent.startsWith('✓ 已恢复'));
+    const restored = await page.evaluate(async () => {
+      const { runtime } = await import('/js/state.js');
+      const char = runtime.state.characters[0];
+      return [runtime.state.settings.userMd, char.soulMd, char.memoryMd,
+        ...char.messages.map(message => message.text), char.widgets[0].html, runtime.state.worldbook[0].content];
+    });
+    assert.deepEqual(restored, ['media: test', 'media:123', 'media: test', 'media: test', 'media:123', 'media: test', 'media: test']);
+  });
+
+  await runCase('真实媒体槽位的非法 media: ID 仍在导入前拒绝', async page => {
+    const before = await page.evaluate(async () => JSON.stringify((await import('/js/state.js')).runtime.state));
+    await setJsonImport(page, 'invalid-media.json', JSON.stringify({
+      settings: { _v: 16 }, activeCharId: 'bad-media',
+      characters: [{ id: 'bad-media', name: 'invalid', messages: [{ id: 'm', role: 'user', text: 'media:123', image: 'media: test' }] }]
+    }));
+    await poll(page, () => document.getElementById('warnToastText').textContent.includes('无效的 media:'));
+    assert.equal(await page.evaluate(async () => JSON.stringify((await import('/js/state.js')).runtime.state)), before);
+    assert.equal(await page.locator('#appDialogBackdrop').evaluate(el => el.classList.contains('show')), false);
   });
 
   await runCase('S-STORAGE-04 legacy imgApiKey 禁止跨 provider，同 provider 同实际端点可继承', async page => {

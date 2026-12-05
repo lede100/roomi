@@ -945,6 +945,7 @@ export function showWarn(msg, isInfo = false, action = null, durationMs = 0) {
 let saveChain = Promise.resolve();
 let mutationSeq = 0;
 let lastQueuedSeq = -1;
+let lastCommittedSeq = -1;
 let dirtyAll = false;
 const dirtyCharIds = new Set();
 const dirtyStores = new Set();
@@ -999,7 +1000,7 @@ let lastFailedSave = false;
 function isSaveCommittedAt(seq) {
   return Boolean(
     !runtime.storageDegraded && !lastFailedSave
-    && mutationSeq === seq && lastQueuedSeq === seq
+    && mutationSeq === seq && lastCommittedSeq === seq
     && !runtime.saveTimer && !runtime.saveIdleHandle
   );
 }
@@ -1026,11 +1027,10 @@ export async function flushSaveNow(options = {}) {
       try {
         flushActiveCharToList();
         await StorageAdapter.set(STORE_KEY, runtime.state, effectiveHint);
+        lastCommittedSeq = seq;
         lastFailedSave = false;
       } catch (err) {
-        // 下次重试回退全量并撤销已提交序号，确保无新改动时普通 flush 仍会补写失败分片
         lastFailedSave = true;
-        lastQueuedSeq = -1;
         dirtyAll = true;
         showWarn(`本地存储空间不足或写入失败：${err.message || '请导出备份并清理部分旧组件'}`);
       }
@@ -1051,6 +1051,7 @@ export async function cancelPendingSavesAndWait() {
   try {
     await saveChain;
   } catch {}
+  lastCommittedSeq = -1;
 }
 
 // Destructive library replacement must share the exact same write chain as ordinary saves.

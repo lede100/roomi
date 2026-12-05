@@ -501,6 +501,49 @@ export async function readMediaAsBytesStrict(ref) {
   return null;
 }
 
+export function getMediaReferenceSlots(stateSnapshot) {
+  const slots = [];
+  const addProfile = target => {
+    if (!target || typeof target !== 'object') return;
+    for (const key of ['avatarImage', 'refImage', 'wallpaper']) slots.push({ target, key });
+  };
+  addProfile(stateSnapshot?.settings);
+  for (const sticker of (stateSnapshot?.stickers || [])) {
+    if (sticker) slots.push({ target: sticker, key: 'dataUrl' });
+  }
+  for (const char of (stateSnapshot?.characters || [])) {
+    addProfile(char);
+    if (char?.emotionAvatars && typeof char.emotionAvatars === 'object') {
+      for (const key of Object.keys(char.emotionAvatars)) slots.push({ target: char.emotionAvatars, key });
+    }
+  }
+  const messages = [];
+  const addMessages = list => {
+    if (!Array.isArray(list)) return;
+    for (const message of list) {
+      if (message && typeof message === 'object') messages.push(message);
+    }
+  };
+  addMessages(stateSnapshot?.messages);
+  for (const char of (stateSnapshot?.characters || [])) {
+    addMessages(char?.messages);
+    for (const branch of (char?.branches || [])) addMessages(branch?.messages);
+  }
+  for (const group of (stateSnapshot?.groups || [])) addMessages(group?.messages);
+  const media = [];
+  for (const message of messages) {
+    for (const key of ['image', 'stickerImg', 'voiceUrl']) {
+      media.push({ target: message, key, at: Number(message.createdAt) || 0 });
+    }
+  }
+  for (const moment of (stateSnapshot?.moments || [])) {
+    if (moment) media.push({ target: moment, key: 'image', at: Number(moment.createdAt || moment.at) || 0 });
+  }
+  media.sort((a, b) => b.at - a.at);
+  for (const { target, key } of media) slots.push({ target, key });
+  return slots;
+}
+
 export function collectReferencedMediaIds(stateSnapshot) {
   const ids = new Set();
   if (!stateSnapshot || typeof stateSnapshot !== 'object') return ids;

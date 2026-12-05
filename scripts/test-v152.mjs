@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 // ---------- 内存 IndexedDB + localStorage 垫片 ----------
 const STORES = ['meta', 'characters', 'messages', 'diaries', 'moments', 'worldbook', 'groups', 'media_blobs'];
@@ -1286,6 +1287,265 @@ await check('v2.0.3 P0-5 真实角色卡导入保留旧 coreMemory，SOUL/MEMORY
     assert.equal(failedSave, false);
     assert.equal(recoveredSave, true);
     assert.equal(unchangedSave, true);
+  });
+}
+
+await check('前序保存失败不会使排队中的成功提交返回 false', async () => {
+  await stateMod.cancelPendingSavesAndWait();
+  runtime.state = defaultState();
+  runtime.storageDegraded = false;
+  const originalSet = StorageAdapter.set;
+  const started = deferred();
+  const release = deferred();
+  let writes = 0;
+  StorageAdapter.set = async (...args) => {
+    if (++writes === 1) {
+      started.resolve();
+      await release.promise;
+      throw new Error('controlled first-write failure');
+    }
+    return originalSet(...args);
+  };
+  try {
+    runtime.state.settings.userName = 'first';
+    scheduleSave({ all: true });
+    const first = flushSaveNow();
+    await started.promise;
+    runtime.state.settings.userName = 'second';
+    scheduleSave({ all: true });
+    const second = flushSaveNow({ force: true, all: true });
+    release.resolve();
+    assert.deepEqual(await Promise.all([first, second]), [false, true]);
+    assert.equal(idbData.meta.get('root_v2').settings.userName, 'second');
+    assert.equal(await flushSaveNow(), true);
+    assert.equal(writes, 2);
+  } finally {
+    release.resolve();
+    StorageAdapter.set = originalSet;
+    await stateMod.cancelPendingSavesAndWait();
+  }
+});
+
+await check('在途写入不能为更新的未排队变更证明已提交', async () => {
+  runtime.state = defaultState();
+  const originalSet = StorageAdapter.set;
+  const started = deferred();
+  const release = deferred();
+  StorageAdapter.set = async (...args) => {
+    started.resolve();
+    await release.promise;
+    return originalSet(...args);
+  };
+  try {
+    scheduleSave({ all: true });
+    const pending = flushSaveNow();
+    await started.promise;
+    runtime.state.settings.userName = 'newer';
+    scheduleSave({ all: true });
+    release.resolve();
+    assert.equal(await pending, false);
+    StorageAdapter.set = originalSet;
+    assert.equal(await flushSaveNow(), true);
+  } finally {
+    release.resolve();
+    StorageAdapter.set = originalSet;
+    await stateMod.cancelPendingSavesAndWait();
+  }
+});
+
+{
+  const previousFflate = window.fflate;
+  const module = { exports: {} };
+  runInNewContext(readFileSync(new URL('../vendor/fflate.min.js', import.meta.url), 'utf8'), { module, exports: module.exports });
+  window.fflate = module.exports;
+  const snapshot = {
+    settings: { avatarImage: 'media:avatar.png', refImage: 'media:ref.png', wallpaper: 'media:wall.png', userMd: 'media: test' },
+    activeCharId: 'portable',
+    characters: [{
+      id: 'portable', name: 'Portable', soulMd: 'media:123', memoryMd: 'media: test',
+      avatarImage: 'media:char-avatar.png', refImage: 'media:char-ref.png', wallpaper: 'media:char-wall.png',
+      emotionAvatars: { happy: 'media:happy.png' },
+      messages: [{ id: 'm', role: 'user', text: 'media:avatar.png', image: 'media:photo.png', stickerImg: 'media:sticker.png', voiceUrl: 'media:voice.mp3' }],
+      branches: [{ id: 'fork', messages: [{ id: 'b', role: 'user', text: 'media: test', image: 'media:branch.png' }] }],
+      widgets: [{ id: 'w', html: 'media: test' }]
+    }],
+    groups: [{ id: 'g', messages: [{ id: 'gm', role: 'user', text: 'media:123', image: 'media:group.png' }] }],
+    moments: [{ id: 'mo', text: 'media: test', image: 'media:moment.png' }],
+    stickers: [{ id: 's', dataUrl: 'media:pack.png' }],
+    worldbook: [{ content: 'media: test' }]
+  };
+  const expectedIds = ['avatar.png', 'ref.png', 'wall.png', 'char-avatar.png', 'char-ref.png', 'char-wall.png', 'happy.png',
+    'photo.png', 'sticker.png', 'voice.mp3', 'branch.png', 'group.png', 'moment.png', 'pack.png'].sort();
+  const freeText = data => [data.settings.userMd, data.characters[0].soulMd, data.characters[0].memoryMd,
+    data.characters[0].messages[0].text, data.characters[0].branches[0].messages[0].text,
+    data.characters[0].widgets[0].html, data.groups[0].messages[0].text, data.moments[0].text, data.worldbook[0].content];
+  try {
+    for (const id of expectedIds) {
+      await saveMediaFromBytes(imageFixtureBytes, id.endsWith('.mp3') ? 'mp3' : 'png', id.endsWith('.mp3') ? 'audio/mpeg' : 'image/png', id);
+    }
+    await check('可移植媒体扫描覆盖声明槽位，不解释自由文本且不改变 GC 保守扫描', () => {
+      const ids = mediaMod.getMediaReferenceSlots(snapshot).map(({ target, key }) => target[key])
+        .filter(mediaMod.isMediaRef).map(mediaMod.extractMediaId).sort();
+      assert.deepEqual(ids, expectedIds);
+      const gcIds = mediaMod.collectReferencedMediaIds(snapshot);
+      assert.equal(gcIds.has(''), true);
+      assert.equal(gcIds.has('123'), true);
+    });
+    for (const preferZip of [true, false]) {
+      await check(`${preferZip ? 'ZIP' : 'JSON'} 备份保留 media: 自由文本并仅打包真实媒体`, async () => {
+        const result = await backupMod.buildBackupPackage(snapshot, { includeKeys: false, preferZip });
+        const restored = await backupMod.parseImportedBackupFile({
+          name: result.fileName,
+          arrayBuffer: async () => result.zipBytes,
+          text: async () => result.jsonText
+        });
+        assert.deepEqual(freeText(restored.parsed), freeText(snapshot));
+        assert.deepEqual(result.skippedMediaIds, []);
+        if (preferZip) {
+          assert.deepEqual(restored.mediaEntries.map(entry => entry.id).sort(), expectedIds);
+        } else {
+          const refs = mediaMod.getMediaReferenceSlots(restored.parsed).map(({ target, key }) => target[key]).filter(Boolean);
+          assert.equal(refs.length, expectedIds.length);
+          assert.ok(refs.every(ref => ref.startsWith('data:')));
+        }
+      });
+    }
+    await check('备份预算仍优先人设媒体和最新消息，跳过清单不含自由文本', async () => {
+      const budgetState = {
+        settings: { avatarImage: 'media:avatar.png' },
+        characters: [{ id: 'budget', name: 'Budget', messages: [
+          { id: 'old', text: 'media:123', image: 'media:photo.png', createdAt: 1 },
+          { id: 'new', text: 'media: test', image: 'media:branch.png', createdAt: 2 }
+        ] }]
+      };
+      const pkg = await backupMod.buildBackupPackage(budgetState, { includeKeys: false, mediaBudget: imageFixtureBytes.length * 2 });
+      const restored = await backupMod.parseImportedBackupFile({ name: pkg.fileName, arrayBuffer: async () => pkg.zipBytes });
+      assert.deepEqual(restored.mediaEntries.map(entry => entry.id).sort(), ['avatar.png', 'branch.png']);
+      assert.deepEqual(pkg.skippedMediaIds, ['photo.png']);
+    });
+    await check('ZIP 与 JSON 均仅将真实缺失媒体记入跳过清单', async () => {
+      const missingState = { settings: {}, characters: [{ id: 'missing', name: 'Missing', messages: [
+        { id: 'm', text: 'media: test', image: 'media:missing-regression.png' }
+      ] }] };
+      for (const preferZip of [true, false]) {
+        const pkg = await backupMod.buildBackupPackage(missingState, { includeKeys: false, preferZip });
+        assert.deepEqual(pkg.skippedMediaIds, ['missing-regression.png']);
+      }
+    });
+  } finally {
+    window.fflate = previousFflate;
+  }
+}
+
+{
+  const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const appSource = readFileSync(join(rootDir, 'js/app.js'), 'utf8');
+  const start = appSource.indexOf('function resetAppShellScroll()');
+  const end = appSource.indexOf('// ---- Page Switching + Follow-finger Swipe ----', start);
+  assert.ok(start >= 0 && end > start);
+  const viewportSource = appSource.slice(start, end);
+
+  function viewportFixture() {
+    const target = extra => ({ ...extra, listeners: new Map(), addEventListener(type, fn, options) { this.listeners.set(type, { fn, options }); } });
+    const style = () => ({ values: new Map(), setProperty(key, value) { this.values.set(key, value); }, removeProperty(key) { this.values.delete(key); } });
+    const wrap = target({ closest: () => null });
+    const input = { tagName: 'TEXTAREA', clientHeight: 34, scrollHeight: 34, scrollTop: 0, selectionStart: 0, selectionEnd: 0,
+      closest: selector => selector === '.composer-wrap' ? wrap : null };
+    const sheet = { style: style(), scrollTop: 71 };
+    const shell = target({ scrollTop: 0, scrollLeft: 0 });
+    const rootStyle = style();
+    const elements = { appShell: shell, chatInput: input,
+      chatScroll: { scrollHeight: 900, scrollTop: 0, clientHeight: 200 },
+      settingsModal: { classList: { contains: name => name === 'show' }, querySelector: () => sheet } };
+    const doc = target({ activeElement: input, documentElement: { style: rootStyle }, getElementById: id => elements[id] || null });
+    const vv = target({ height: 430, offsetTop: 80 });
+    const frames = new Map(), timers = new Map(), scrolls = [];
+    let nextId = 0, now = 1000, gestureTarget = input;
+    const win = target({ innerWidth: 390, innerHeight: 800, visualViewport: vv, scrollY: 0, scrollX: 0,
+      scrollTo(x, y) { scrolls.push([x, y]); vv.offsetTop = 0; vv.listeners.get('scroll')?.fn(); } });
+    runInNewContext(viewportSource, {
+      window: win, document: doc, ui: {}, Date: { now: () => now },
+      requestAnimationFrame: fn => { const id = ++nextId; frames.set(id, fn); return id; },
+      setTimeout: fn => { const id = ++nextId; timers.set(id, fn); return id; },
+      clearTimeout: id => timers.delete(id)
+    });
+    const event = (x, y, options = {}) => ({ target: gestureTarget, touches: [{ identifier: 1, clientX: x, clientY: y }],
+      cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...options });
+    return { input, wrap, sheet, rootStyle, vv, win, frames, scrolls,
+      emit(type) { vv.listeners.get(type).fn(); },
+      frame() { const pending = [...frames.values()]; frames.clear(); pending.forEach(fn => fn()); },
+      start(target = input) { gestureTarget = target; wrap.listeners.get('touchstart').fn(event(0, 100)); },
+      move(y, x = 0, options = {}) { const e = event(x, y, options); wrap.listeners.get('touchmove').fn(e); return e.defaultPrevented; },
+      elapse(ms) { now += ms; }
+    };
+  }
+
+  await check('视口开启键盘时仍归位，同帧合并且不改设置内滚动', () => {
+    const f = viewportFixture();
+    f.emit('resize');
+    assert.equal(f.rootStyle.values.get('--app-height'), '430px');
+    f.emit('scroll'); f.emit('scroll');
+    assert.equal(f.frames.size, 1);
+    f.frame();
+    assert.deepEqual(f.scrolls, [[0, 0]]);
+    assert.equal(f.frames.size, 0, '同步 scroll 回调不重入安排下一帧');
+    assert.equal(f.rootStyle.values.get('--app-height'), '430px');
+    assert.equal(f.sheet.scrollTop, 71);
+    f.vv.height = 800; f.vv.offsetTop = 60;
+    f.emit('scroll'); f.frame();
+    assert.deepEqual(f.scrolls, [[0, 0], [0, 0]]);
+    assert.equal(f.rootStyle.values.has('--app-height'), false);
+    assert.equal(f.sheet.style.values.has('--settings-sheet-height'), false);
+    assert.equal(f.sheet.scrollTop, 71);
+    f.win.innerWidth = 800; f.vv.offsetTop = 40;
+    f.emit('scroll');
+    assert.equal(f.frames.size, 0, '宽屏不接管视觉视口平移');
+  });
+
+  await check('输入栏阻止单行及边界穿透，同时保留多行滚动、轻点和选区', () => {
+    const f = viewportFixture();
+    assert.equal(f.wrap.listeners.get('touchmove').options.passive, false);
+    f.start(); assert.equal(f.move(120), true);
+    f.start(f.wrap); assert.equal(f.move(80), true);
+    f.input.scrollHeight = 220; f.input.clientHeight = 100; f.input.scrollTop = 60;
+    f.start(); assert.equal(f.move(80), false);
+    f.input.scrollTop = 0;
+    f.start(); assert.equal(f.move(120), true);
+    f.input.scrollTop = 120;
+    f.start(); assert.equal(f.move(80), true);
+    assert.equal(f.move(95), false, '手势反转可恢复输入框内部滚动');
+    f.input.scrollHeight = f.input.clientHeight;
+    f.start(); assert.equal(f.move(103), false, '轻点抖动不被取消');
+    f.start(); assert.equal(f.move(100, 20), false, '水平选择手势不被垂直守卫吞掉');
+    f.input.selectionEnd = 3;
+    f.start(); assert.equal(f.move(130), false);
+    f.input.selectionEnd = 0;
+    f.start(); f.elapse(400); assert.equal(f.move(130), false, '长按选区操作保持可用');
+    f.start(); assert.equal(f.move(130, 0, { cancelable: false }), false);
+    f.start({ closest: () => ({}) }); assert.equal(f.move(130), false, '贴纸抽屉保留自己的滚动');
+  });
+
+  await check('主页三分区、角色切换与新建入口的 DOM 契约保持一致', () => {
+    const html = readFileSync(join(rootDir, 'index.html'), 'utf8');
+    const chat = readFileSync(join(rootDir, 'js/ui-chat.js'), 'utf8');
+    const header = html.match(/<header class="header">[\s\S]*?<\/header>/)?.[0] || '';
+    assert.deepEqual([...html.matchAll(/data-profile-tab="([^"]+)"/g)].map(m => m[1]), ['core', 'appearance', 'manage']);
+    assert.deepEqual([...html.matchAll(/data-profile-pane="([^"]+)"/g)].map(m => m[1]), ['core', 'appearance', 'manage']);
+    assert.match(header, /<button[^>]*id="companionSwitcherBtn"[^>]*>\s*<span[^>]*id="companionNameDisplay"/);
+    assert.ok(!header.includes('id="newCharacterBtn"'));
+    assert.ok(!html.includes('id="companionCoreName"'));
+    assert.ok(html.includes('id="profileCharacterList"') && html.includes('id="profileNewCharacterBtn"'));
+    assert.ok(html.includes('interactive-widget=resizes-content'));
+    const menu = chat.slice(chat.indexOf('function renderQuickCharMenu()'), chat.indexOf('let lastAvatarTapTime'));
+    assert.ok(menu.includes("createBtn.id = 'newCharacterBtn'"));
+    assert.ok(menu.indexOf('charQuickMenu.appendChild(createBtn)') < menu.indexOf('appendGroupsToQuickMenu(charQuickMenu)'));
+    assert.ok(!chat.includes("companionNameDisplay.addEventListener('click'"));
+  });
+
+  await check('文档零时间戳显示未编辑，合法本地日期仍正确格式化', async () => {
+    const { formatShortDate } = await import('../js/workspace.js');
+    for (const value of [0, '0', -1, '', null, undefined, NaN, Infinity]) assert.equal(formatShortDate(value), '');
+    assert.equal(formatShortDate(new Date(2026, 11, 6).getTime()), '2026/12/6');
   });
 }
 

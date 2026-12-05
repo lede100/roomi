@@ -113,16 +113,22 @@ function syncViewportHeight() {
   }
 }
 if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', () => {
+  const vv = window.visualViewport;
+  let viewportScrollRaf = 0;
+  vv.addEventListener('resize', () => {
     syncViewportHeight();
     scheduleViewportSettle();
   });
-  // v1.3.1 #8：视口偶发停在偏移状态（offsetTop > 0 / scrollY > 0），不只发生在收键盘之后。
-  // v1.4.2 R-05：html/body 是 overflow:hidden，没有可滚动空间，scrollTo(0,0) 全部空转，
-  // 真正要修的是高度变量本身，这里只补一次高度校正。
-  window.visualViewport.addEventListener('scroll', () => {
-    if (window.innerWidth >= 520) return;
-    if (!isKeyboardLikelyOpen()) syncViewportHeight();
+  // 仅归零窗口并合并同帧事件，不干扰设置面板内部滚动。
+  vv.addEventListener('scroll', () => {
+    if (window.innerWidth >= 520 || viewportScrollRaf) return;
+    viewportScrollRaf = requestAnimationFrame(() => {
+      if (window.innerWidth < 520) {
+        if (vv.offsetTop > 0) window.scrollTo(0, 0);
+        if (!isKeyboardLikelyOpen()) syncViewportHeight();
+      }
+      viewportScrollRaf = 0;
+    });
   });
 }
 window.addEventListener('resize', () => {
@@ -146,6 +152,67 @@ document.addEventListener('focusout', e => {
     scheduleViewportSettle();
   }, 120);
 });
+
+const composerInput = document.getElementById('chatInput');
+const composerWrap = composerInput?.closest('.composer-wrap');
+if (composerWrap) {
+  let composerTouch = null;
+  const clearComposerTouch = () => { composerTouch = null; };
+  composerWrap.addEventListener('touchstart', e => {
+    clearComposerTouch();
+    // 贴纸抽屉有自己的滚动列表，不接管；多指手势也交还浏览器。
+    if (e.touches.length !== 1 || e.target.closest('.sticker-drawer')) return;
+    const touch = e.touches[0];
+    composerTouch = {
+      id: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastY: touch.clientY,
+      startedAt: Date.now(),
+      inInput: e.target === composerInput,
+      axis: ''
+    };
+  }, { passive: true });
+  composerWrap.addEventListener('touchmove', e => {
+    if (!composerTouch) return;
+    if (e.touches.length !== 1 || e.touches[0].identifier !== composerTouch.id) {
+      clearComposerTouch();
+      return;
+    }
+    const touch = e.touches[0];
+    const dx = touch.clientX - composerTouch.startX;
+    const dy = touch.clientY - composerTouch.startY;
+    const stepY = touch.clientY - composerTouch.lastY;
+    composerTouch.lastY = touch.clientY;
+    // 不拦截已有选区的拖动或长按后的光标/选区操作。
+    if (composerTouch.inInput && (
+      (document.activeElement === composerInput && composerInput.selectionStart !== composerInput.selectionEnd) ||
+      (!composerTouch.axis && Date.now() - composerTouch.startedAt >= 350)
+    )) {
+      clearComposerTouch();
+      return;
+    }
+    if (!composerTouch.axis) {
+      // 留出轻点抖动余量；不取消 touchstart/end，保留聚焦与按钮点击。
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+      composerTouch.axis = Math.abs(dy) > Math.abs(dx) ? 'vertical' : 'horizontal';
+    }
+    if (composerTouch.axis !== 'vertical' || stepY === 0) return;
+    if (composerTouch.inInput) {
+      const maxScrollTop = composerInput.scrollHeight - composerInput.clientHeight;
+      if (maxScrollTop > 1) {
+        const canScroll = stepY > 0
+          ? composerInput.scrollTop > 1
+          : composerInput.scrollTop < maxScrollTop - 1;
+        if (canScroll) return;
+      }
+    }
+    // 空白、未溢出输入框及已到边界的外拖不传给页面；方向反转后仍可内滚。
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  composerWrap.addEventListener('touchend', clearComposerTouch, { passive: true });
+  composerWrap.addEventListener('touchcancel', clearComposerTouch, { passive: true });
+}
 
 // ---- Page Switching + Follow-finger Swipe ----
 function applyTrackOffset(page, dragDeltaPx = 0) {
@@ -398,6 +465,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && root === privacyLockOverlay) {
     e.preventDefault();
+    e.stopImmediatePropagation();
     if (pinMode === 'set' && !isPrivacyLocked()) hidePinLayer();
     return;
   }
@@ -759,16 +827,25 @@ function checkInterruptedReply() {
   const effIntr = getEffectiveChatConfig();
   // v1.3.3 P0-1：群聊态下的「一键续回」会把私聊回复插进群聊界面，且 typingRow 已脱离时直接抛错
   if (st.activeGroupId) return;
-  if (runtime.isBusy || !effIntr.apiKey || !effIntr.model) return;
-  const realMsgs = (st.messages || []).filter(m => m && !m.imgPending && !m.isError);
-  const last = realMsgs[realMsgs.length - 1];
-  if (last && last.role === 'user' && last.createdAt && (Date.now() - Number(last.createdAt) <= 10 * 60 * 1000)) {
+  if (runtime.isBusy || runtime.isDeliveringBubbles || runtime.storageDegraded || runtime.libraryMutationBusy || !effIntr.apiKey || !effIntr.model) return;
+  const charId = st.activeCharId;
+  const branchId = st.characters.find(c => c.id === charId)?.activeBranchId || 'main';
+  const libraryEpoch = runtime.libraryEpoch || 0;
+  const lastReplyMessage = () => {
+    const realMsgs = (st.messages || []).filter(m => m && !m.imgPending && !m.isError);
+    return realMsgs[realMsgs.length - 1];
+  };
+  const last = lastReplyMessage();
+  if (last && last.role === 'user' && !last.forgotten && last.createdAt && (Date.now() - Number(last.createdAt) <= 10 * 60 * 1000)) {
     showWarn('上次退出时 TA 还没来得及回完消息', true, {
       label: '↻ 一键续回',
       onClick: () => {
-        if (!isPrivacyLocked() && !privacyLockOverlay.classList.contains('show') && !runtime.isBusy) {
-          ui.triggerCompanionReply?.(last.text || '', false, Boolean(last.image));
-        }
+        if (runtime.state !== st || (runtime.libraryEpoch || 0) !== libraryEpoch || st.activeCharId !== charId ||
+            (st.characters.find(c => c.id === charId)?.activeBranchId || 'main') !== branchId || st.activeGroupId ||
+            runtime.storageDegraded || runtime.libraryMutationBusy || isPrivacyLocked() ||
+            privacyLockOverlay.classList.contains('show') || runtime.isBusy || runtime.isDeliveringBubbles ||
+            lastReplyMessage() !== last || last.role !== 'user' || last.forgotten) return;
+        ui.triggerCompanionReply?.(last.text || '', false, Boolean(last.image));
       }
     });
   }
@@ -935,6 +1012,7 @@ setTimeout(finishBoot, 9000);
       const charQuickMenu = document.getElementById('charQuickMenu');
       if (charQuickMenu?.classList.contains('show')) {
         charQuickMenu.classList.remove('show');
+        document.getElementById('companionSwitcherBtn')?.setAttribute('aria-expanded', 'false');
         return;
       }
       if (ui.closeWidgetMenus?.(true)) return;

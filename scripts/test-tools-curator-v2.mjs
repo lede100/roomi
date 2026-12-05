@@ -112,6 +112,68 @@ await test('流式每个字符前缀纯投影，不泄漏半标签或执行副�
   assert.equal(char.memoryMd, '喜欢桂花茶'); assert.equal(runtime.state.affection, 24);
 });
 
+await test('普通小于号与残缺控制前缀：最终保留、stream 暂藏且不吞后续控制', () => {
+  seed();
+  for (const source of ['x<a', 'x<b', 'x<ac', 'x<', 'x＜a']) {
+    assert.deepEqual(tools.parseAssistantOutput(source).bubbles, [source]);
+    assert.equal(tools.removeLookupTags(source), source);
+    assert.equal(tools.stripToolTags(source), 'x');
+  }
+  for (const prose of ['x<y 很好 ', "x<y it's fine ", 'x<y value=plain\'text ', 'x＜y 很好 ']) {
+    const source = `${prose}<ACT op="mood" delta="1" /><LOOKUP q="后段" type="chat" />结尾`;
+    const before = runtime.state.affection;
+    assert.deepEqual(tools.extractLookupRequest(source), { q: '后段', type: 'chat' });
+    assert.deepEqual(tools.parseAssistantOutput(source).bubbles, [`${prose}结尾`]);
+    assert.equal(runtime.state.affection, before + 1);
+    assert.equal(tools.stripToolTags(source), `${prose}结尾`);
+  }
+});
+
+await test('未知 HTML 完整/残缺 quoted 属性原子隔离，合法后缀仍执行', () => {
+  seed();
+  for (const tag of ['div', 'a', 'h1', 'custom-card', 'svg:g']) {
+    for (const quote of ['"', "'"]) {
+      const innerQuote = quote === '"' ? "'" : '"';
+      const fake = `<ACT op=${innerQuote}mood${innerQuote} delta=${innerQuote}99${innerQuote} /><LOOKUP q=${innerQuote}伪请求${innerQuote} />`;
+      const head = `<${tag} disabled data-demo = ${quote}${quote === '"' ? "it's" : 'plain "text"'} > ${fake}`;
+      const complete = `${head}${quote}>内容</${tag}>`;
+      const before = runtime.state.affection;
+      for (const literal of [head, complete]) {
+        assert.equal(tools.extractLookupRequest(literal), null);
+        assert.equal(tools.parseAssistantOutput(literal).reaction, '');
+        assert.equal(runtime.state.affection, before);
+        assert.equal(tools.removeLookupTags(literal), literal);
+        assert.equal(tools.stripToolTags(literal), literal);
+      }
+      const suffix = '<ACT op="mood" delta="1" /><LOOKUP q="真请求" />';
+      assert.deepEqual(tools.extractLookupRequest(complete + suffix), { q: '真请求', type: 'chat' });
+      tools.parseAssistantOutput(complete + suffix);
+      assert.equal(runtime.state.affection, before + 1);
+      assert.equal(tools.stripToolTags(complete + suffix), complete);
+      // 每个流式前缀都不得执行嵌套控制；尤其未闭合属性不能释放伪 LOOKUP。
+      for (let n = 1; n <= head.length; n++) {
+        assert.equal(tools.extractLookupRequest(head.slice(0, n)), null);
+        tools.stripToolTags(head.slice(0, n));
+      }
+      assert.equal(runtime.state.affection, before + 1);
+    }
+  }
+});
+
+await test('未知标签的未加引号属性也不能释放嵌套控制', () => {
+  seed();
+  for (const value of ['<ACT op="mood" delta="99" />', 'prefix<ACT op="mood" delta="99" />', '<LOOKUP q="伪请求" />']) {
+    const literal = `<custom-card data-demo=${value}`;
+    const before = runtime.state.affection;
+    assert.equal(tools.extractLookupRequest(literal), null);
+    assert.deepEqual(tools.parseAssistantOutput(literal).bubbles, [literal]);
+    assert.equal(runtime.state.affection, before);
+    assert.equal(tools.stripToolTags(literal), literal);
+    tools.parseAssistantOutput(`${literal}<ACT op="mood" delta="1" />`);
+    assert.equal(runtime.state.affection, before + 1);
+  }
+});
+
 await test('不完整 WIDGET fail-closed，旧标签不再执行', () => {
   const char = seed();
   for (const source of ['<WIDGET title="没结束<ACT op=\'forget\' q=\'桂花\' />', '<WIDGET><script>未结束</WIDGET><ACT op="mood" delta="99" />', '<WIDGET><div title="</WIDGET><ACT op=\'mood\' delta=\'99\' />']) {
@@ -375,6 +437,34 @@ await test('curator 非遗忘/非错误计数，force与失败水位、日志上
   assert.equal(char.dailyLogs[key(-29)], '保留'); assert.equal(char.memoryMdPending.content.length, 2400);
 });
 
+await test('curator 独立 dailyAppend 允许缺省/null diffHint，保存并推进游标', async () => {
+  for (const diffHint of [undefined, null, '']) {
+    const char = seed();
+    globalThis.fetch = async () => reply(proposal({ memoryPatch: ' \n\t ', dailyAppend: ['  仅今日日志  '], diffHint }));
+    const result = await curator.curateCharacter();
+    assert.ok(result);
+    assert.equal(result.diffHint, '');
+    assert.deepEqual(result.dailyAppend, ['仅今日日志']);
+    assert.equal(char.dailyLogs[key()], '仅今日日志');
+    assert.equal(char.memoryMdPending, null);
+    assert.equal(char.memoryMd, '喜欢桂花茶');
+    assert.equal(curator.getLastCuratedMsgId(char), 'm19');
+    assert.ok(char.lastCuratedAt && runtime.saveTimer);
+  }
+  for (const memoryPatch of ['', '新增长期记忆']) {
+    for (const diffHint of [undefined, null, 42, {}, []]) {
+      if (!memoryPatch && diffHint == null) continue;
+      const char = seed();
+      globalThis.fetch = async () => reply(proposal({ memoryPatch, diffHint }));
+      assert.equal(await curator.curateCharacter(), null);
+      assert.deepEqual(char.dailyLogs, {});
+      assert.equal(curator.getLastCuratedMsgId(char), '');
+      assert.equal(char.memoryMdPending, null);
+      assert.equal(char.lastCuratedAt, 0);
+    }
+  }
+});
+
 await test('autoMerge仅显式冷启动，默认提案制且幂等', async () => {
   const char = seed(); runtime.state.settings.curatorAutoMerge = true;
   globalThis.fetch = async () => reply(proposal());
@@ -463,6 +553,90 @@ await test('安卓第二段首包失败fallback保留第7参数opts', async () =
   assert.equal(requests.length, 3); assert.equal(requests[2].stream, false); assert.ok(cancelled > 0);
   assert.deepEqual(requests[2].messages, requests[1].messages);
   assert.ok(JSON.stringify(requests[2]).includes('本地回读结果'));
+});
+
+await test('SSE 首包/空闲/总时限超时只 abort 响应自身并保持 TimeoutError', async () => {
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout, realNow = Date.now;
+  for (const mode of ['first', 'idle', 'total-wait', 'total-expired']) {
+    seed(); runtime.state.settings.stream = true;
+    const timers = new Map(), replacement = new AbortController();
+    const started = realNow(); let elapsed = 0;
+    let responseSignal, originalController, rejectRead, reads = 0, cancelled = 0, cleaned = 0, aborted = 0;
+    const reader = {
+      read() {
+        if (reads++ === 0 && mode !== 'first') return Promise.resolve({ done: false,
+          value: new TextEncoder().encode('data: {"choices":[{"delta":{"content":"已收到"}}]}\n\n') });
+        return new Promise((_, reject) => { rejectRead = reject; });
+      },
+      cancel() { cancelled++; return Promise.resolve(); }
+    };
+    const response = { ok: true, headers: new Headers({ 'content-type': 'text/event-stream' }), body: {
+      getReader() {
+        originalController = runtime.activeAbortController;
+        runtime.activeAbortController = replacement;
+        const cleanup = response.__cleanupAbort;
+        response.__cleanupAbort = () => { cleaned++; cleanup(); };
+        return reader;
+      }
+    } };
+    globalThis.fetch = async (_url, opts) => {
+      responseSignal = opts.signal;
+      responseSignal.addEventListener('abort', () => {
+        aborted++;
+        rejectRead?.(Object.assign(new Error('controlled stream abort'), { name: 'AbortError' }));
+      });
+      return response;
+    };
+    try {
+      Date.now = () => started + elapsed;
+      globalThis.setTimeout = (fn, ms, ...args) => {
+        if ([140000, 75000, 10].includes(ms)) {
+          const handle = {}; timers.set(handle, { fn, ms }); return handle;
+        }
+        return realSet(fn, ms, ...args);
+      };
+      globalThis.clearTimeout = handle => { if (!timers.delete(handle)) realClear(handle); };
+      const run = llm.callLiveLLM('', () => {
+        if (mode === 'total-wait') elapsed = 239990;
+        if (mode === 'total-expired') elapsed = 240001;
+      });
+      const outcome = run.then(value => ({ value }), error => ({ error }));
+      if (mode !== 'total-expired') {
+        const waitMs = mode === 'first' ? 140000 : mode === 'idle' ? 75000 : 10;
+        for (let n = 0; n < 30 && ![...timers.values()].some(t => t.ms === waitMs); n++) {
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        const timer = [...timers.values()].find(t => t.ms === waitMs);
+        assert.ok(timer, `missing controlled timeout: ${mode}`);
+        assert.equal(responseSignal.aborted, false);
+        timer.fn();
+      }
+      const { error } = await outcome;
+      assert.equal(error?.name, 'TimeoutError', mode);
+      assert.equal(error?.isTimeout, true, mode);
+      assert.equal(responseSignal.aborted, true);
+      assert.equal(aborted, 1);
+      assert.equal(originalController.signal.aborted, false);
+      assert.equal(replacement.signal.aborted, false, '不能中止后来替换的全局控制器');
+      assert.ok(cancelled >= 1); assert.equal(cleaned, 1); assert.equal(timers.size, 0);
+    } finally {
+      globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; Date.now = realNow;
+    }
+  }
+});
+
+await test('离线提示指向右上角设置和右侧 TA的家，不再描述旧入口', async () => {
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => realSet(fn, ms === 500 ? 0 : ms, ...args);
+  try {
+    const photo = await llm.callDemoEngine('拍照', false);
+    const chat = await llm.callDemoEngine('你好', false);
+    for (const text of [photo, chat]) {
+      assert.match(text, /右上角「设置」.*填写.*Key/);
+      assert.doesNotMatch(text, /蓝色横条|第一步|下方快捷标签/);
+    }
+    assert.match(chat, /右侧「TA的家」的组件入口/);
+  } finally { globalThis.setTimeout = realSet; }
 });
 
 await test('SSE预算、DONE与主动取消仍生效', async () => {

@@ -29,12 +29,13 @@ export function trimDocumentText(rawText) {
 }
 
 async function extractDocxRawText(arrayBuffer, mammoth) {
-  if (typeof Worker === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function') {
-    const mammothUrl = new URL('../vendor/mammoth.browser.min.js', import.meta.url).href;
+  if (typeof Worker === 'function' && typeof Blob === 'function' && typeof globalThis.URL?.createObjectURL === 'function') {
     let worker;
     let objectUrl;
-    const source = `importScripts(${JSON.stringify(mammothUrl)});self.onmessage=async function(e){try{var r=await self.mammoth.extractRawText({arrayBuffer:e.data});postMessage({ok:true,value:String(r&&r.value||'')});}catch(err){postMessage({ok:false,error:String(err&&err.message||err)})}};`;
+    let parsingStarted = false;
     try {
+      const mammothUrl = new URL('../vendor/mammoth.browser.min.js', import.meta.url).href;
+      const source = `try{importScripts(${JSON.stringify(mammothUrl)});if(!self.mammoth||typeof self.mammoth.extractRawText!=='function')throw new Error('Mammoth 未加载');self.onmessage=async function(e){try{var r=await self.mammoth.extractRawText({arrayBuffer:e.data});postMessage({ok:true,value:String(r&&r.value||'')});}catch(err){postMessage({ok:false,error:String(err&&err.message||err)})}};postMessage({ready:true});}catch(err){postMessage({startupError:String(err&&err.message||err)});}`;
       objectUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
       worker = new Worker(objectUrl);
       return await new Promise((resolve, reject) => {
@@ -49,29 +50,38 @@ async function extractDocxRawText(arrayBuffer, mammoth) {
         timer = setTimeout(() => {
           const err = new Error('DOCX 解析超时，请拆分文档或另存为 TXT 后重试');
           err.name = 'TimeoutError';
+          err.isTimeout = true;
           finish(err);
         }, DOCX_WORKER_TIMEOUT_MS);
         worker.onmessage = event => {
+          if (settled) return;
           const data = event.data || {};
-          finish(data.ok ? null : new Error(`DOCX 解析失败：${data.error || '未知错误'}`), data.ok ? String(data.value || '') : '');
+          if (!parsingStarted) {
+            if (data.ready !== true) {
+              finish(new Error(`DOCX Worker 初始化失败：${data.startupError || '未就绪'}`));
+              return;
+            }
+            // 加载库并安装处理器后才转让唯一缓冲区，启动失败时原缓冲区仍可用于兼容降级。
+            parsingStarted = true;
+            try { worker.postMessage(arrayBuffer, [arrayBuffer]); } catch (err) { finish(err); }
+          } else if (!data.ready) {
+            finish(data.ok ? null : new Error(`DOCX 解析失败：${data.error || '未知错误'}`), data.ok ? String(data.value || '') : '');
+          }
         };
         worker.onerror = event => {
           try { event.preventDefault(); } catch {}
-          finish(new Error(`DOCX Worker 解析失败：${event.message || '未知错误'}`));
+          finish(new Error(`DOCX Worker ${parsingStarted ? '解析' : '初始化'}失败：${event.message || '未知错误'}`));
         };
-        try {
-          // 转让唯一缓冲区；超时时 terminate 能真正停止 Mammoth，而不只是让主线程 Promise 超时。
-          worker.postMessage(arrayBuffer, [arrayBuffer]);
-        } catch (err) {
-          finish(err);
-        }
       });
+    } catch (err) {
+      // 仅启动/加载失败可降级；解析失败或任何阶段超时都不能在主线程重跑不可信文档。
+      if (parsingStarted || err?.isTimeout || err?.name === 'TimeoutError') throw err;
     } finally {
       try { worker?.terminate(); } catch {}
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch {} }
     }
   }
-  // 无 Worker 的旧环境仍可使用已有 Mammoth 路径；ZIP 输出预算先生效，但此处不提供硬 CPU 截止。
+  // 旧环境/启动失败仍可使用已加载 Mammoth；ZIP 输出预算先生效，但此处不提供硬 CPU 截止。
   const result = await mammoth.extractRawText({ arrayBuffer });
   return String(result?.value || '');
 }

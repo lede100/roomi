@@ -30,7 +30,7 @@ export function closeMarkdownEditor(options = {}) {
 export function initProfileUI(ctx, character) {
   const $ = ctx.$, home = $('companionHomeModal'), editorModal = $('markdownEditorModal'), textarea = $('markdownEditorInput');
   let homeCharId = '', homeFocus = null, editor = null, serial = 0, revision = 0, polishPrevious = null, wbEditing = null;
-  let appearanceBaseline = '';
+  let appearanceBaseline = '', characterListKey = '';
   const appearanceFingerprint = () => JSON.stringify([...home.querySelectorAll('[data-profile-pane="appearance"] input')].map(e => e.type === 'checkbox' ? e.checked : e.value));
   const canWrite = () => {
     if (runtime.storageDegraded || runtime.libraryMutationBusy || runtime.profileSaveBusy || ui.isPrivacyLocked?.()) { showWarn('当前无法写入，请先恢复存储或解锁'); return false; }
@@ -44,12 +44,12 @@ export function initProfileUI(ctx, character) {
     runtime.personaShiftPending = true;
   }
   function setPage(page) {
-    const key = ['core','time','appearance','activity','maintenance'].includes(page) ? page : 'core';
+    const key = ['core','appearance','manage'].includes(page) ? page : 'core';
     home.querySelectorAll('[data-profile-tab]').forEach(b => {
       const active = b.dataset.profileTab === key; b.classList.toggle('active',active); b.setAttribute('aria-selected',String(active)); b.tabIndex = active ? 0 : -1;
     });
     home.querySelectorAll('[data-profile-pane]').forEach(p => { const active = p.dataset.profilePane === key; p.classList.toggle('active',active); p.hidden = !active; });
-    if (key === 'activity') renderMomentsView();
+    if (key === 'manage') renderMomentsView();
   }
   function open(page = 'core') {
     if (ui.isPrivacyLocked?.()) return false;
@@ -63,7 +63,7 @@ export function initProfileUI(ctx, character) {
   }
   async function close({ force = false } = {}) {
     if (!force && $('companionEditModal').classList.contains('show')) { $('companionEditModal').classList.remove('show'); return true; }
-    if (!force && $('characterCreateModal').classList.contains('show')) { $('characterCreateModal').classList.remove('show'); character.bumpCharEditEpoch(); return true; }
+    if (!force && $('characterCreateModal').classList.contains('show')) { character.setCompanionSubView('edit'); return true; }
     if (!force && appearanceBaseline && appearanceFingerprint() !== appearanceBaseline) {
       if (!await showConfirm({title:'放弃未保存的形象设置？',message:'上传的图片已保存，尚未保存的模型与画风草稿将被放弃。',confirmText:'放弃草稿',danger:true})) return false;
     }
@@ -71,12 +71,75 @@ export function initProfileUI(ctx, character) {
     character.bumpCharEditEpoch(); runtime.profileSessionToken = (runtime.profileSessionToken || 0) + 1;
     homeCharId = ''; homeFocus?.focus?.({preventScroll:true}); return true;
   }
+  async function navigateCharacter(action) {
+    if (!canWrite() || !home.classList.contains('show')) return false;
+    const state = runtime.state, c = getActiveCharacter(), epoch = runtime.libraryEpoch || 0;
+    const session = runtime.profileSessionToken;
+    if (editor && !await closeEditor()) return false;
+    if (!owned(c, state, epoch) || runtime.profileSessionToken !== session) return false;
+    if (appearanceBaseline && appearanceFingerprint() !== appearanceBaseline) {
+      const discard = await showConfirm({ title: '放弃未保存的装扮设置？', message: '切换或新建角色前，需要先放弃尚未保存的模型与画风草稿。已保存的图片不受影响。', confirmText: '放弃草稿', danger: true });
+      if (!discard) return false;
+    }
+    if (!owned(c, state, epoch) || runtime.profileSessionToken !== session || !home.classList.contains('show') || !canWrite()) return false;
+    character.loadFromState();
+    appearanceBaseline = appearanceFingerprint();
+    action();
+    return true;
+  }
+  function renderCharacterList() {
+    const state = runtime.state;
+    const key = JSON.stringify([state.activeCharId, state.activeGroupId, state.characters.map(c => [c.id, c.name])]);
+    if (key === characterListKey) return;
+    characterListKey = key;
+    const list = $('profileCharacterList'), fragment = document.createDocumentFragment();
+    let activeButton;
+    for (const c of state.characters) {
+      const active = c.id === state.activeCharId && !state.activeGroupId;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'muse-character-chip' + (active ? ' active' : '');
+      button.dataset.profileCharacter = c.id;
+      button.setAttribute('aria-pressed', String(active));
+      button.title = c.name || '未命名';
+      const name = document.createElement('span');
+      name.textContent = c.name || '未命名';
+      button.append(name);
+      if (active) {
+        const mark = document.createElement('span');
+        mark.dataset.icon = 'checkSquare';
+        mark.setAttribute('aria-hidden', 'true');
+        mark.innerHTML = getIconSvg('checkSquare');
+        button.append(mark);
+        activeButton = button;
+      }
+      fragment.append(button);
+    }
+    list.replaceChildren(fragment);
+    if (activeButton && (activeButton.offsetLeft < list.scrollLeft || activeButton.offsetLeft + activeButton.offsetWidth > list.scrollLeft + list.clientWidth)) {
+      list.scrollLeft = Math.max(0, activeButton.offsetLeft - (list.clientWidth - activeButton.offsetWidth) / 2);
+    }
+  }
+  $('profileCharacterList').onclick = e => {
+    const button = e.target.closest('[data-profile-character]');
+    if (!button) return;
+    const id = button.dataset.profileCharacter;
+    if (id === runtime.state.activeCharId && !runtime.state.activeGroupId) return;
+    void navigateCharacter(() => {
+      if (character.switchCharacter(id)) {
+        home.scrollTop = 0;
+        [...$('profileCharacterList').querySelectorAll('[data-profile-character]')].find(b => b.dataset.profileCharacter === id)?.focus({ preventScroll: true });
+      }
+    });
+  };
+  $('profileNewCharacterBtn').onclick = () => navigateCharacter(() => character.setCompanionSubView('create'));
   function refresh() {
     if (!home.classList.contains('show')) return;
     const c = getActiveCharacter(); if (!c) return;
     if (homeCharId !== c.id) { homeCharId = c.id; runtime.profileSessionToken = (runtime.profileSessionToken || 0) + 1; resetWorldbook(); appearanceBaseline = appearanceFingerprint(); }
-    $('companionHomeName').textContent = c.name; $('companionCoreName').textContent = c.name;
-    $('companionHomeStatus').innerHTML = `${getIconSvg('heart')} <span>${Math.round(Number(runtime.state.affection ?? c.affection) || 0)} 亲密度 · ${escapeHtml(runtime.state.mood || c.mood || '在线等你')}</span>`;
+    $('companionHomeName').textContent = c.name;
+    $('companionHomeStatus').innerHTML = `<span class="heart-pill">${getIconSvg('heart')}${Math.round(Number(runtime.state.affection ?? c.affection) || 0)} 亲密度</span><span aria-hidden="true">·</span><span class="muse-status-text">${escapeHtml(runtime.state.mood || c.mood || '在线等你')}</span>`;
+    renderCharacterList();
     character.refreshAvatarEditPreview();
     $('soulUpdatedDate').textContent = formatShortDate(c.soulUpdatedAt) || '尚未编辑';
     $('memoryUpdatedDate').textContent = formatShortDate(c.memoryUpdatedAt) || '尚未编辑';

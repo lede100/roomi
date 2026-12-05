@@ -458,6 +458,86 @@ try {
     assert.equal(calls.length, 3); assert.ok(String(calls[2].url).endsWith('/generations'));
     assert.equal(JSON.parse(calls[2].body).image_url, imageUrl);
   });
+  await check('缓存 JSON 改图取消/超时不删除兼容键，也不再探测 edits', async () => {
+    for (const reason of ['cancel', 'timeout']) {
+      const { st } = await fresh('openai');
+      st.settings.imgEditModel = 'edit-model';
+      state.updateImgCompatEntry(st.settings.imgBaseUrl, 'edit-model', { editsUseJsonFallback: true, noEditSize: true });
+      const before = structuredClone(state.getImgCompatEntry(st.settings.imgBaseUrl, 'edit-model'));
+      const gate = deferred(), controller = new AbortController(), urls = [];
+      const realNow = Date.now;
+      const deadlineAt = realNow() + 5000;
+      globalThis.fetch = (url) => { urls.push(String(url)); return gate.promise; };
+      const run = image.generateImageViaOpenAI({ charId: 'a', refImg: imageUrl, prompt: '只修改衣服', signal: controller.signal, deadlineAt });
+      const outcome = run.then(value => ({ value }), error => ({ error }));
+      try {
+        await until(() => urls.length === 1);
+        if (reason === 'cancel') controller.abort();
+        else Date.now = () => deadlineAt + 1;
+        gate.resolve(response({ b64_json: PNG }));
+        const { error } = await outcome;
+        assert.equal(reason === 'cancel' ? error?.isCancelled : error?.isTimeout, true);
+        assert.deepEqual(state.getImgCompatEntry(st.settings.imgBaseUrl, 'edit-model'), before);
+        assert.equal(urls.length, 1); assert.ok(urls[0].endsWith('/generations'));
+      } finally { Date.now = realNow; }
+    }
+  });
+  await check('旧库缓存 JSON 改图被换库取消时保留新库同键缓存', async () => {
+    const { st, a } = await fresh('openai'); placeholder(a);
+    st.settings.imgEditModel = 'edit-model';
+    state.updateImgCompatEntry(st.settings.imgBaseUrl, 'edit-model', { editsUseJsonFallback: true });
+    const gate = deferred(); let requests = 0, networkSignal;
+    globalThis.fetch = (_url, opts) => { requests++; networkSignal = opts.signal; return gate.promise; };
+    image.enqueueImageTask({ charId: 'a', placeholderId: 'photo', refImg: imageUrl, prompt: '只修改衣服' });
+    await until(() => Boolean(networkSignal));
+    runtime.state = structuredClone(st);
+    state.updateImgCompatEntry(st.settings.imgBaseUrl, 'edit-model', { editsUseJsonFallback: true, noEditSize: true, noResponseFormat: true });
+    const before = structuredClone(state.getImgCompatEntry(st.settings.imgBaseUrl, 'edit-model'));
+    bumpLibraryEpoch();
+    gate.resolve(response({ b64_json: PNG }));
+    await until(() => runtime.pendingImgCountByChar.get('a') === 0);
+    assert.equal(networkSignal.aborted, true);
+    assert.equal(requests, 1);
+    assert.deepEqual(state.getImgCompatEntry(st.settings.imgBaseUrl, 'edit-model'), before);
+    assert.equal(runtime.state.messages[0].imgPending, true);
+  });
+  await check('定妆图尊重角色→全局显式 LoRA/Qwen 覆盖，默认自动挂载且主动改图不受限', async () => {
+    const qwen = 'Qwen/Qwen-Image-2.1';
+    fastPoll = true;
+    try {
+      for (const charModel of ['', 'artist/character-lora', qwen]) {
+        for (const globalModel of ['', 'artist/global-lora', qwen]) {
+          for (const explicitRef of [false, true]) {
+            const { st, a } = await fresh(); placeholder(a);
+            a.imageModel = ` ${charModel} `; a.imageTriggerWord = 'character-token'; a.refImage = imageUrl;
+            st.settings.msImgCustomModel = ` ${globalModel} `;
+            st.settings.msImgPreset = 'Tongyi-MAI/Z-Image-Turbo';
+            const bodies = [];
+            globalThis.fetch = async (_url, opts) => {
+              if (opts?.method === 'POST') { bodies.push(JSON.parse(opts.body)); return response({ task_id: 'identity-matrix' }); }
+              return response({ task_status: 'SUCCEED', output_images: [imageUrl] });
+            };
+            image.enqueueImageTask({ charId: 'a', placeholderId: 'photo', prompt: '窗边肖像', subject: 'self',
+              ...(explicitRef ? { refImg: imageUrl, isDeltaPrompt: true } : {}) });
+            await until(() => runtime.pendingImgCountByChar.get('a') === 0);
+            const effective = charModel || globalModel;
+            const usesRef = explicitRef || !effective || effective === qwen;
+            const expectedTrigger = usesRef ? '' : charModel ? 'character-token' : 'global-token';
+            const label = JSON.stringify({ charModel, globalModel, explicitRef });
+            assert.equal(bodies.length, 1, label);
+            assert.equal(bodies[0].model, usesRef ? qwen : effective, label);
+            assert.deepEqual(bodies[0].image_url, usesRef ? [imageUrl] : undefined, label);
+            if (expectedTrigger) assert.ok(bodies[0].prompt.startsWith(`${expectedTrigger},`), label);
+            else assert.doesNotMatch(bodies[0].prompt, /character-token|global-token/, label);
+            assert.equal(a.messages[0].imgTriggerWord || '', expectedTrigger, label);
+            assert.equal(a.messages[0].imgModel, usesRef ? qwen : effective, label);
+            assert.equal(a.messages[0].imgRoute, explicitRef ? 'modelscope_edit' : usesRef ? 'identity_ref' : 't2i', label);
+            assert.equal(Boolean(a.messages[0].imgIsEdit), explicitRef, label);
+          }
+        }
+      }
+    } finally { fastPoll = false; }
+  });
   await check('网络故障不污染文生图兼容缓存，取消旧登记不能写入新库', async () => {
     const { a } = await fresh('openai'); placeholder(a); a.imageModel = 'artist/portrait';
     globalThis.fetch = async () => { throw new TypeError('controlled offline'); };

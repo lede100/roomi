@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta http-equiv="Content-Security-Policy" content="frame-src 'self' data: blob: about:" />
 <title>Roomi · 伴侣空间</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23d97757'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='32' fill='%23fff' font-family='sans-serif' font-weight='700'%3ER%3C/text%3E%3C/svg%3E" />
@@ -24,9 +24,10 @@
           <button type="button" class="avatar" id="avatarText" title="打开伴侣主页">澈</button>
           <div class="companion-meta">
             <div class="companion-name-row">
-              <button type="button" class="companion-name" id="companionNameDisplay" title="打开伴侣主页"></button>
-              <button type="button" class="companion-menu-toggle" id="companionSwitcherBtn" title="切换伴侣与小群" aria-label="切换伴侣与小群" aria-controls="charQuickMenu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg></button>
-              <button type="button" class="new-character-btn" id="newCharacterBtn" title="新建角色" aria-label="新建角色">+ 新建</button>
+              <button type="button" class="companion-menu-toggle" id="companionSwitcherBtn" title="切换伴侣与小群" aria-label="切换伴侣与小群" aria-controls="charQuickMenu" aria-expanded="false">
+                <span class="companion-name" id="companionNameDisplay"></span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+              </button>
             </div>
             <div class="companion-sub">
               <span class="heart-pill" id="affectionDisplay">♥ 68</span>
@@ -655,24 +656,25 @@
     <div class="muse-top-actions"><button type="button" class="muse-round" id="closeCompanionHomeBtn" aria-label="关闭伴侣主页"><span data-icon="close"></span></button><button type="button" class="muse-round" id="exportCharBtn" aria-label="导出角色卡"><span data-icon="upload"></span></button></div>
     <header class="muse-identity">
       <div class="muse-avatar-wrap"><input type="file" id="charAvatarInput" accept="image/png,image/jpeg,image/webp" hidden /><button type="button" class="muse-avatar" id="avatarEditBtn" aria-label="更换伴侣头像"></button><span class="muse-avatar-pencil" data-icon="edit"></span></div>
-      <h1 id="companionHomeName"></h1><p id="companionHomeStatus"></p>
+      <div class="muse-name-row"><h1 id="companionHomeName"></h1><button type="button" class="muse-edit-inline" id="editCompanionBtn" aria-label="编辑基本信息" title="编辑基本信息"><span data-icon="edit"></span></button></div>
+      <p id="companionHomeStatus"></p>
     </header>
+    <div class="muse-character-switcher">
+      <div class="muse-character-list" id="profileCharacterList" role="group" aria-label="切换伴侣"></div>
+      <button type="button" class="muse-character-add" id="profileNewCharacterBtn">+ 新建</button>
+    </div>
     <nav class="muse-nav" id="companionHomeNav" aria-label="伴侣档案导航" role="tablist">
-      <button type="button" data-profile-tab="activity" role="tab" aria-label="动态" title="动态"><span data-icon="list"></span></button>
-      <button type="button" data-profile-tab="maintenance" role="tab" aria-label="遗忘与维护" title="遗忘与维护"><span data-icon="shield"></span></button>
-      <button type="button" data-profile-tab="appearance" role="tab" aria-label="形象与覆写" title="形象与覆写"><span data-icon="screen"></span></button>
-      <button type="button" data-profile-tab="time" role="tab" aria-label="时光与回忆" title="时光与回忆"><span data-icon="clock"></span></button>
-      <button type="button" data-profile-tab="core" role="tab" aria-label="核心档案" title="核心档案" class="active"><span data-icon="fingerprint"></span></button>
+      <button type="button" id="profileCoreTab" data-profile-tab="core" role="tab" aria-controls="profileCorePane" aria-selected="true" class="active"><span data-icon="fingerprint"></span><span>人设与记忆</span></button>
+      <button type="button" id="profileAppearanceTab" data-profile-tab="appearance" role="tab" aria-controls="profileAppearancePane" aria-selected="false" tabindex="-1"><span data-icon="screen"></span><span>装扮与模型</span></button>
+      <button type="button" id="profileManageTab" data-profile-tab="manage" role="tab" aria-controls="profileManagePane" aria-selected="false" tabindex="-1"><span data-icon="list"></span><span>动态与管理</span></button>
     </nav>
-    <section data-profile-pane="core" class="muse-page active" role="tabpanel">
-      <h2 id="companionCoreName"></h2>
-      <button type="button" class="muse-edit-bar" id="editCompanionBtn"><span data-icon="edit"></span>编辑</button>
+    <section id="profileCorePane" data-profile-pane="core" class="muse-page active" role="tabpanel" aria-labelledby="profileCoreTab">
       <div class="muse-document-grid">
         <button type="button" class="muse-document-card soul" id="openSoulMdBtn"><strong>人设</strong><span>请谨慎访问</span><footer><time id="soulUpdatedDate"></time><i data-icon="heart"></i></footer></button>
         <button type="button" class="muse-document-card memory" id="openMemoryMdBtn"><b class="muse-pending-dot" id="memoryPendingDot" hidden aria-label="有待采纳提案"></b><strong>记忆</strong><span>请谨慎访问</span><footer><time id="memoryUpdatedDate"></time><i data-icon="cloud"></i></footer></button>
       </div>
-      <details class="muse-fold" id="profileLogsFold"><summary><span data-icon="clock"></span>近期日志 <small>近 30 天</small><span data-icon="chevronRight"></span></summary><div id="profileDailyLogs"></div></details>
-      <details class="muse-fold" id="profileWorldbookFold"><summary><span data-icon="book"></span>世界书 <small>全局与本角色</small><span data-icon="chevronRight"></span></summary>
+      <details class="muse-fold" id="profileLogsFold"><summary><span data-icon="clock"></span>近期日志 <small class="acc-badge">近 30 天</small><span data-icon="chevronRight"></span></summary><div id="profileDailyLogs"></div></details>
+      <details class="muse-fold" id="profileWorldbookFold"><summary><span data-icon="book"></span>世界书 <small class="acc-badge">全局与本角色</small><span data-icon="chevronRight"></span></summary>
         <form id="profileWorldbookForm" class="muse-worldbook-form">
           <label for="profileWbName">条目名</label><input id="profileWbName" maxlength="48" placeholder="例如：窗边的小书桌" />
           <label for="profileWbKeys">触发词</label><input id="profileWbKeys" placeholder="用、分隔，留空为常驻" />
@@ -683,106 +685,108 @@
         </form><div id="profileWorldbookList"></div>
       </details>
     </section>
-    <section data-profile-pane="appearance" class="muse-page" role="tabpanel"><h2>形象与覆写</h2>
-          <details class="set-accordion" id="accLook">
-            <summary>
-              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">形象与外观</span></span>
-              <span class="acc-badge">头像 · 壁纸 · 差分</span>
-            </summary>
-            <div class="acc-body">
-              <div class="field">
-                <label for="cfgAppearance">身材与外貌描述（生图出镜时保持一致）</label>
-                <input id="cfgAppearance" type="text" placeholder="例：22岁，168cm，黑发微卷，日常温柔休闲穿搭" />
-              </div>
-              <div class="field">
-                <label>角色定妆参考图（可选 · 防止自拍每次换脸）</label>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  <input type="file" id="refImageFileInput" accept="image/*" style="display:none" />
-                  <button type="button" class="detect-btn" id="cfgRefImageBtn">上传参考图</button>
-                  <button type="button" class="text-link-btn" id="cfgRefImageClearBtn" style="display:none;">清除参考图</button>
-                  <span id="refImagePreviewBadge" style="font-size:11.5px;color:var(--text-muted);"></span>
-                </div>
-              </div>
-              <div class="field">
-                <label for="cfgCharImageStyle">角色专属生图画风锚点（画风词 / LoRA 触发词）</label>
-                <input id="cfgCharImageStyle" type="text" placeholder="例：柔和日系胶片光影 / 水彩插画风 / LoRA 触发词（留空不追加）" />
-              </div>
-              <div class="field">
-                <div class="field-label-row">
-                  <label for="cfgCharImageModel">角色专属生图模型 / LoRA（留空沿用全局）</label>
-                  <button type="button" class="detect-btn" id="pickCharMsLoraBtn" style="display:none;">逛 LoRA</button>
-                </div>
-                <input id="cfgCharImageModel" type="text" placeholder="留空沿用全局；可填魔搭 LoRA ID 或自部署模型名" autocomplete="off" />
-              </div>
-              <div class="field" id="charImageTriggerField" style="display:none;">
-                <label for="cfgCharImageTriggerWord">专属模型触发词</label>
-                <input id="cfgCharImageTriggerWord" type="text" placeholder="专属模型触发词（选填，选 LoRA 时自动带入）" autocomplete="off" />
-              </div>
-              <div class="field">
-                <label>聊天壁纸</label>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <input type="file" id="wallpaperFileInput" accept="image/*" style="display:none" />
-                  <button type="button" class="detect-btn" id="cfgWallpaperBtn">选择图片</button>
-                  <button type="button" class="text-link-btn" id="cfgWallpaperClearBtn" style="display:none;">清除壁纸</button>
-                </div>
-              </div>
-              <div class="field" style="margin-bottom:0;">
-                <label>情绪差分头像（随心情自动切换）</label>
-                <div class="emo-avatar-grid" id="emoAvatarGrid">
-                  <button type="button" class="emo-slot-btn" data-emo="happy"><span class="emo-slot-thumb" id="emoThumbHappy"><span data-icon="smile"></span></span><span>开心</span></button>
-                  <button type="button" class="emo-slot-btn" data-emo="sad"><span class="emo-slot-thumb" id="emoThumbSad"><span data-icon="sad"></span></span><span>低落</span></button>
-                  <button type="button" class="emo-slot-btn" data-emo="shy"><span class="emo-slot-thumb" id="emoThumbShy"><span data-icon="smile"></span></span><span>害羞</span></button>
-                  <button type="button" class="emo-slot-btn" data-emo="angry"><span class="emo-slot-thumb" id="emoThumbAngry"><span data-icon="sad"></span></span><span>生气</span></button>
-                </div>
-                <input type="file" id="emoAvatarInput" accept="image/*" style="display:none" />
-              </div>
+    <section id="profileAppearancePane" data-profile-pane="appearance" class="muse-page" role="tabpanel" aria-labelledby="profileAppearanceTab" hidden>
+      <div class="muse-panel">
+        <div class="field">
+          <label for="cfgAppearance">身材与外貌描述（生图出镜时保持一致）</label>
+          <input id="cfgAppearance" type="text" placeholder="例：22岁，168cm，黑发微卷，日常温柔休闲穿搭" />
+        </div>
+        <div class="field">
+          <label>角色定妆参考图（可选 · 防止自拍每次换脸）</label>
+          <div class="btn-row">
+            <input type="file" id="refImageFileInput" accept="image/*" hidden />
+            <button type="button" class="detect-btn" id="cfgRefImageBtn">上传参考图</button>
+            <button type="button" class="text-link-btn" id="cfgRefImageClearBtn" style="display:none;">清除参考图</button>
+            <span id="refImagePreviewBadge" class="hint"></span>
+          </div>
+        </div>
+        <div class="field">
+          <label>聊天壁纸</label>
+          <div class="btn-row">
+            <input type="file" id="wallpaperFileInput" accept="image/*" hidden />
+            <button type="button" class="detect-btn" id="cfgWallpaperBtn">选择图片</button>
+            <button type="button" class="text-link-btn" id="cfgWallpaperClearBtn" style="display:none;">清除壁纸</button>
+          </div>
+        </div>
+      </div>
+      <details class="set-accordion" id="accCharAdvanced">
+        <summary>
+          <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">专属模型与高级设置</span></span>
+          <span class="acc-badge" id="accCharAdvancedBadge">默认</span>
+        </summary>
+        <div class="acc-body">
+          <div class="field">
+            <label for="cfgCharImageStyle">角色专属生图画风锚点（画风词 / LoRA 触发词）</label>
+            <input id="cfgCharImageStyle" type="text" placeholder="例：柔和日系胶片光影 / 水彩插画风 / LoRA 触发词（留空不追加）" />
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label for="cfgCharImageModel">角色专属生图模型 / LoRA（留空沿用全局）</label>
+              <button type="button" class="detect-btn" id="pickCharMsLoraBtn" style="display:none;">逛 LoRA</button>
             </div>
-          </details>
-
-          <details class="set-accordion" id="accCharAdvanced" style="margin-top:8px;">
-            <summary>
-              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">高级调教与专属模型</span></span>
-              <span class="acc-badge" id="accCharAdvancedBadge">默认</span>
-            </summary>
-            <div class="acc-body">
-              <div class="field">
-                <label for="cfgCharVoiceId">专属音色 ID（留空用全局默认）</label>
-                <input id="cfgCharVoiceId" type="text" placeholder="例：alloy / shimmer（需与语音通道匹配）" autocomplete="off" />
-              </div>
-              <label class="toggle-row" style="margin-bottom:8px;background:var(--surface);">
-                <span>点击小组件时，让 TA 实时回应</span>
-                <input id="cfgAutoReact" type="checkbox" checked />
-              </label>
-              <label class="toggle-row" style="margin-bottom:8px;padding:7px 10px;background:var(--surface);">
-                <span style="font-size:12.5px;">为当前角色单独指定对话模型</span>
-                <input id="cfgCharModelOverride" type="checkbox" />
-              </label>
-              <div id="charModelOverrideFields" style="display:none;">
-                <div class="field" style="margin-bottom:6px;">
-                  <input id="cfgCharModelBaseUrl" type="text" placeholder="专属 Base URL（如 https://api.deepseek.com/v1）" />
-                </div>
-                <div class="field" style="margin-bottom:6px;">
-                  <input id="cfgCharModelApiKey" type="password" placeholder="专属 API Key（同端点时留空可复用全局 Key）" autocomplete="new-password" />
-                </div>
-                <div class="field" style="margin-bottom:2px;">
-                  <input id="cfgCharModelName" type="text" placeholder="专属模型名称（如 deepseek-chat）" />
-                </div>
-              </div>
+            <input id="cfgCharImageModel" type="text" placeholder="留空沿用全局；可填魔搭 LoRA ID 或自部署模型名" autocomplete="off" />
+          </div>
+          <div class="field" id="charImageTriggerField" style="display:none;">
+            <label for="cfgCharImageTriggerWord">专属模型触发词</label>
+            <input id="cfgCharImageTriggerWord" type="text" placeholder="专属模型触发词（选填，选 LoRA 时自动带入）" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label>情绪差分头像（随心情自动切换）</label>
+            <div class="emo-avatar-grid" id="emoAvatarGrid">
+              <button type="button" class="emo-slot-btn" data-emo="happy"><span class="emo-slot-thumb" id="emoThumbHappy"><span data-icon="smile"></span></span><span>开心</span></button>
+              <button type="button" class="emo-slot-btn" data-emo="sad"><span class="emo-slot-thumb" id="emoThumbSad"><span data-icon="sad"></span></span><span>低落</span></button>
+              <button type="button" class="emo-slot-btn" data-emo="shy"><span class="emo-slot-thumb" id="emoThumbShy"><span data-icon="smile"></span></span><span>害羞</span></button>
+              <button type="button" class="emo-slot-btn" data-emo="angry"><span class="emo-slot-thumb" id="emoThumbAngry"><span data-icon="sad"></span></span><span>生气</span></button>
             </div>
-          </details>
-      <div class="btn-row"><button type="button" class="btn-primary" id="saveCompanionAppearanceBtn">保存形象与覆写</button></div><p class="hint" id="profileAppearanceStatus" role="status"></p>
+            <input type="file" id="emoAvatarInput" accept="image/*" hidden />
+          </div>
+          <div class="field">
+            <label for="cfgCharVoiceId">专属音色 ID（留空用全局默认）</label>
+            <input id="cfgCharVoiceId" type="text" placeholder="例：alloy / shimmer（需与语音通道匹配）" autocomplete="off" />
+          </div>
+          <label class="toggle-row">
+            <span>为当前角色单独指定对话模型</span>
+            <input id="cfgCharModelOverride" type="checkbox" />
+          </label>
+          <div id="charModelOverrideFields" style="display:none;">
+            <div class="field"><input id="cfgCharModelBaseUrl" type="text" placeholder="专属 Base URL（如 https://api.deepseek.com/v1）" /></div>
+            <div class="field"><input id="cfgCharModelApiKey" type="password" placeholder="专属 API Key（同端点时留空可复用全局 Key）" autocomplete="new-password" /></div>
+            <div class="field"><input id="cfgCharModelName" type="text" placeholder="专属模型名称（如 deepseek-chat）" /></div>
+          </div>
+          <label class="toggle-row">
+            <span>点击小组件时，让 TA 实时回应</span>
+            <input id="cfgAutoReact" type="checkbox" checked />
+          </label>
+        </div>
+      </details>
+      <div class="btn-row"><button type="button" class="btn-primary" id="saveCompanionAppearanceBtn">保存装扮与模型</button></div><p class="hint" id="profileAppearanceStatus" role="status"></p>
     </section>
-    <section data-profile-pane="time" class="muse-page" role="tabpanel"><h2>时光与回忆</h2>
-      <button type="button" class="muse-list-row" id="openMilestonesBtn"><span data-icon="clock"></span><span>关系阶段与时光轴</span><span data-icon="chevronRight"></span></button>
-      <button type="button" class="muse-list-row" id="exportMemoirBtn"><span data-icon="book"></span><span class="ag-label">导出电子回忆录</span><span data-icon="download"></span></button>
+    <section id="profileManagePane" data-profile-pane="manage" class="muse-page" role="tabpanel" aria-labelledby="profileManageTab" hidden>
+      <div class="muse-panel">
+        <div class="field-label-row"><h2>TA 的动态</h2><button type="button" class="detect-btn" id="publishMomentNowBtn">发一条新动态</button></div>
+        <div id="momentsList" class="moments-list"></div>
+      </div>
+      <div class="muse-list-group">
+        <button type="button" class="muse-list-row" id="openMilestonesBtn"><span data-icon="clock"></span><span>关系阶段与时光轴</span><span data-icon="chevronRight"></span></button>
+        <button type="button" class="muse-list-row" id="exportMemoirBtn"><span data-icon="book"></span><span class="ag-label">导出电子回忆录</span><span data-icon="download"></span></button>
+      </div>
+      <details class="muse-fold" id="profileMaintenanceFold">
+        <summary><span data-icon="shield"></span>维护与危险操作 <small class="acc-badge">谨慎操作</small><span data-icon="chevronRight"></span></summary>
+        <div class="muse-fold-body">
+          <p class="hint">遗忘会移除相关记忆和日志，并让命中的历史消息不再进入模型上下文。</p>
+          <label for="profileForgetQuery">想要放下的关键词</label><input id="profileForgetQuery" maxlength="120" placeholder="请输入明确的关键词" />
+          <button type="button" class="muse-list-row danger" id="profileForgetBtn"><span data-icon="shield"></span>彻底遗忘</button>
+          <button type="button" class="muse-list-row danger" id="clearCurrentChatBtn"><span data-icon="trash"></span>清空当前聊天记录</button>
+          <button type="button" class="muse-list-row" id="avatarClearBadge"><span data-icon="refresh"></span>还原默认头像</button>
+          <button type="button" class="muse-list-row danger" id="deleteCharBtn"><span data-icon="trash"></span>删除当前角色</button>
+        </div>
+      </details>
     </section>
-    <section data-profile-pane="activity" class="muse-page" role="tabpanel"><div class="field-label-row"><h2>TA 的动态</h2><button type="button" class="detect-btn" id="publishMomentNowBtn">发一条新动态</button></div><div id="momentsList" class="moments-list"></div></section>
-    <section data-profile-pane="maintenance" class="muse-page" role="tabpanel"><h2>遗忘与维护</h2><p class="hint">遗忘会移除相关记忆和日志，并让命中的历史消息不再进入模型上下文。</p><label for="profileForgetQuery">想要放下的关键词</label><input id="profileForgetQuery" maxlength="120" placeholder="请输入明确的关键词" /><button type="button" class="muse-list-row danger" id="profileForgetBtn"><span data-icon="shield"></span>彻底遗忘</button><button type="button" class="muse-list-row danger" id="clearCurrentChatBtn"><span data-icon="trash"></span>清空当前聊天记录</button><button type="button" class="muse-list-row danger" id="deleteCharBtn"><span data-icon="trash"></span>删除当前角色</button><button type="button" class="muse-list-row" id="avatarClearBadge"><span data-icon="refresh"></span>还原默认头像</button></section>
   </div></div>
   <div class="modal-backdrop muse-overlay" id="characterCreateModal" role="dialog" aria-modal="true" aria-label="创建伴侣"><div class="modal-sheet">
         <div id="charCreateView" style="display:none;">
           <div class="field-label-row" style="margin-bottom:10px;">
-            <button type="button" class="mini-btn" id="backToEditBtn" style="font-weight:600;color:var(--text);">← 返回角色卡</button>
+            <button type="button" class="mini-btn" id="backToEditBtn" style="font-weight:600;color:var(--text);">关闭</button>
             <div style="display:flex;gap:6px;align-items:center;">
               <button type="button" class="detect-btn" id="importCharBtn">导入卡 (.json / PNG图)</button>
               <input type="file" id="importCharInput" accept="application/json,.json,image/png,.png" style="display:none" />

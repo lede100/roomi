@@ -494,6 +494,97 @@ try {
     assert(result.pauses >= 2);
   });
 
+  await section('一键续回旧 Toast 校验库、角色、分支、消息及写入权限', async page => {
+    await page.addInitScript(() => {
+      window.Capacitor = { Plugins: { App: { addListener(event, callback) {
+        if (event === 'appStateChange') window.__interruptedAppState = callback;
+        return { remove() {} };
+      } } } };
+    });
+    const cases = ['state', 'epoch', 'character', 'branch', 'group', 'storageDegraded', 'libraryMutationBusy',
+      'isBusy', 'isDeliveringBubbles', 'overlay', 'locked', 'deleted', 'replaced', 'new-user', 'answered', 'forgotten'];
+    for (const change of cases) {
+      await page.evaluate(async () => {
+        const { runtime, state } = window.__v170;
+        Object.assign(runtime, { state: state.defaultState(), storageDegraded: false, libraryMutationBusy: false, isBusy: false, isDeliveringBubbles: false });
+        Object.assign(runtime.state.settings, { baseUrl: location.origin + '/interrupted/v1', apiKey: 'fixture-key', model: 'fixture-model', autoGreetOnOpen: false, autoBackup: false });
+        state.setActiveMessages([{ id: 'interrupted-user', role: 'user', text: '只回答这一条', createdAt: Date.now() }]);
+        if (!await state.flushSaveNow({ force: true, all: true })) throw new Error('fixture save failed');
+      });
+      await page.reload({ waitUntil: 'load' });
+      await exposeRuntime(page);
+      await page.locator('#warnToast .warn-toast-act').waitFor();
+      const result = await page.evaluate(change => {
+        const { runtime, state, ui } = window.__v170;
+        const action = document.querySelector('#warnToast .warn-toast-act');
+        const original = ui.triggerCompanionReply;
+        let calls = 0;
+        ui.triggerCompanionReply = () => { calls++; };
+        const last = runtime.state.messages.at(-1);
+        switch (change) {
+          case 'state': runtime.state = structuredClone(runtime.state); break;
+          case 'epoch': state.bumpLibraryEpoch(); break;
+          case 'character': {
+            const other = state.makeCharacterCard({ name: '另一角色' });
+            runtime.state.characters.push(other);
+            runtime.state.activeCharId = other.id;
+            break;
+          }
+          case 'branch': state.getActiveCharacter().activeBranchId = 'other-branch'; break;
+          case 'group': runtime.state.activeGroupId = 'other-group'; break;
+          case 'overlay': document.getElementById('privacyLockOverlay').classList.add('show'); break;
+          case 'locked': {
+            Object.assign(runtime.state.settings, { privacyLock: true, privacyPin: '2468' });
+            window.__interruptedAppState({ isActive: false });
+            const now = Date.now;
+            Date.now = () => now() + 46000;
+            try { window.__interruptedAppState({ isActive: true }); } finally { Date.now = now; }
+            if (!ui.isPrivacyLocked()) throw new Error('fixture did not lock');
+            break;
+          }
+          case 'deleted': state.setActiveMessages([]); break;
+          case 'replaced': state.setActiveMessages([{ ...last }]); break;
+          case 'new-user': runtime.state.messages.push({ id: 'new-user', role: 'user', text: '新问题', createdAt: Date.now() }); break;
+          case 'answered': runtime.state.messages.push({ id: 'reply', role: 'assistant', text: '已回复', createdAt: Date.now() }); break;
+          case 'forgotten': last.forgotten = true; break;
+          default: runtime[change] = true;
+        }
+        try { action.onclick(); } finally { ui.triggerCompanionReply = original; }
+        return { calls };
+      }, change);
+      assert.equal(result.calls, 0, `${change}: 旧 Toast 不发起续回`);
+    }
+  });
+
+  await section('一键续回有效会话仅使用当前历史，不重复发送旧正文', async page => {
+    const requests = [];
+    await page.route('**/interrupted-live/v1/chat/completions', async route => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: '续回完成' } }] }) });
+    });
+    await page.evaluate(async () => {
+      const { runtime, state } = window.__v170;
+      Object.assign(runtime.state.settings, { baseUrl: location.origin + '/interrupted-live/v1', apiKey: 'fixture-key', model: 'fixture-model',
+        stream: false, ttsProvider: 'off', autoGreetOnOpen: false, autoBackup: false });
+      state.setActiveMessages([{ id: 'interrupted-user', role: 'user', text: '唯一的待回复正文', createdAt: Date.now() }]);
+      if (!await state.flushSaveNow({ force: true, all: true })) throw new Error('fixture save failed');
+    });
+    await page.reload({ waitUntil: 'load' });
+    await exposeRuntime(page);
+    await page.locator('#warnToast .warn-toast-act').waitFor();
+    await page.evaluate(() => {
+      const { runtime } = window.__v170;
+      runtime.state.messages[0].text = '编辑后的待回复正文';
+      runtime.state.messages.push({ id: 'failed-placeholder', role: 'assistant', text: '请求失败', isError: true });
+    });
+    await page.locator('#warnToast .warn-toast-act').click();
+    await poll(page, () => !window.__v170.runtime.isBusy && window.__v170.runtime.state.messages.some(m => m.text === '续回完成'));
+    assert.equal(requests.length, 1, '合法续回只发起一轮对话请求');
+    const users = requests[0].messages.filter(m => m.role === 'user');
+    assert.equal(users.filter(m => JSON.stringify(m.content).includes('编辑后的待回复正文')).length, 1, '在线以当前历史为准，不额外追加正文');
+    assert(!JSON.stringify(requests[0]).includes('唯一的待回复正文'), '不发送捕获时的旧正文');
+  });
+
   await section('CHAT-F04b 导入重置锁阻止发送入口', async page => {
     const locked = await page.evaluate(() => {
       const { runtime, ui } = window.__v170;

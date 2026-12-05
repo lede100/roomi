@@ -37,7 +37,9 @@ import {
   beginImportMediaGuard,
   mimeFromExt,
   isSafeMediaId,
-  collectReferencedMediaIds,
+  isMediaRef,
+  extractMediaId,
+  getMediaReferenceSlots,
   extractAllInlineDataUrlsToMedia
 } from './media-store.js';
 import { resumePendingImageTasks, removePendingImageTask, hasMessageInOtherBranch } from './image-gen.js';
@@ -154,7 +156,8 @@ export function validateImportedBackupData(parsed) {
 }
 
 function missingPortableMediaIds(state, availableIds) {
-  const referenced = collectReferencedMediaIds(state);
+  const referenced = new Set(getMediaReferenceSlots(state)
+    .map(({ target, key }) => target[key]).filter(isMediaRef).map(extractMediaId));
   if (referenced.has('')) throw new Error('备份包含无效的 media: 媒体 ID，已中止导入');
   return [...referenced].filter(id => id && !availableIds.has(id)).sort();
 }
@@ -182,7 +185,6 @@ export function initSettingsData(ctx) {
   const draft = ctx.draft;
   const $ = ctx.$;
   const ui = ctx.ui;
-  const settingsModal = ctx.settingsModal;
   const syncBadges = () => ctx.fns.syncSettingsAccordionBadges?.();
 
   // ---- 通知时间行 ----
@@ -598,7 +600,7 @@ export function initSettingsData(ctx) {
             reminderRestoreError = remErr;
           }
           void resumePendingImageTasks();
-          settingsModal.classList.remove('show');
+          ctx.fns.closeSettingsAfterLibraryReplacement?.();
         } catch (renderErr) {
           console.warn('[roomi] 导入后界面刷新异常', renderErr);
         }
@@ -735,7 +737,7 @@ export function initSettingsData(ctx) {
     renderMomentsView();
     ctx.fns.refreshMemoryView?.();
     ui.syncDailyNotifications?.(runtime.state.settings.dailyNotify);
-    settingsModal.classList.remove('show');
+    ctx.fns.closeSettingsAfterLibraryReplacement?.();
     window.scrollTo?.(0, 0);
     document.getElementById('chatScroll')?.scrollTo?.(0, 0);
     if (reminderCommitError) {

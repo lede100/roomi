@@ -123,6 +123,34 @@ function widgetEndDepth(text, lower, start) {
   return null;
 }
 
+// Only attribute assignments open quotes; prose apostrophes must not hide later controls.
+function unknownTagNext(text, start) {
+  let quote = '';
+  let state = 'beforeName';
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) { quote = ''; state = 'beforeName'; }
+      continue;
+    }
+    if ((ch === '<' || ch === '＜') && state !== 'beforeValue' && state !== 'unquotedValue') return i;
+    if (ch === '>' || ch === '＞') return i + 1;
+    if (state === 'beforeValue') {
+      if (/\s/.test(ch)) continue;
+      if (ch === '"' || ch === "'") quote = ch;
+      else state = 'unquotedValue';
+    } else if (/\s/.test(ch)) {
+      if (state === 'name') state = 'afterName';
+      else if (state === 'unquotedValue') state = 'beforeName';
+    } else if (ch === '=' && (state === 'name' || state === 'afterName')) {
+      state = 'beforeValue';
+    } else if (state !== 'unquotedValue') {
+      state = /["'`=/]/.test(ch) ? 'beforeName' : 'name';
+    }
+  }
+  return text.length;
+}
+
 // Pure shared tokenizer. A partial control prefix owns the remaining stream; it is
 // never displayed or executed. Unknown HTML attributes are scanned atomically too.
 // A prose mention such as "<widget title=...>" stays literal text (maintaining the
@@ -149,11 +177,9 @@ function scanTools(raw, { stream = false } = {}) {
     const name = match?.[2];
     if (!match || !CONTROL_NAMES.includes(name)) {
       const partial = lower.slice(i).replace(/^[<＜]\/?/, '');
-      if (CONTROL_NAMES.some(n => n.startsWith(partial))) { prose(i); start = text.length; break; }
-      if (match) {
-        const end = tagEnd(text, i + match[0].length);
-        i = end < 0 ? text.length : end + 1;
-      } else i++;
+      if (stream && CONTROL_NAMES.some(n => n.startsWith(partial))) { prose(i); start = text.length; break; }
+      const unknownHead = lower.slice(i).match(/^[<＜]\/?[a-z][a-z0-9:_-]*(?=[\s/＞>]|$)/);
+      i = unknownHead ? unknownTagNext(text, i + unknownHead[0].length) : i + 1;
       continue;
     }
     const closing = Boolean(match[1]);

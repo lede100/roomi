@@ -1451,12 +1451,12 @@ section('v1.3.1 真机问题回归（第 1–5 条 / issue #1–#6）');
   assert(delBody.includes('deleteSingleMessage(target)') && delBody.includes('closeLightbox()'), '#7b 复用单条删除并关闭大图');
   assert(/if \(delBtn\) delBtn\.style\.display = currentLightboxMsgId \? 'inline-flex' : 'none';/.test(chatSrc), '#7b 仅消息来源的大图显示删除按钮');
   // #8 视口偏移兜底
-  const scrollIdx = appSrc.indexOf("window.visualViewport.addEventListener('scroll'");
-  assert(scrollIdx > 0, '#8 注册 visualViewport scroll 监听');
-  const scrollBody = appSrc.slice(scrollIdx, scrollIdx + 520);
-  assert(/isKeyboardLikelyOpen\(\)/.test(scrollBody), '#8 scroll 监听按几何判定决定是否校正');
-  assert(!scrollBody.includes('window.scrollTo(0, 0)'), '#8 scroll 监听不再空转 scrollTo（overflow:hidden 无滚动空间）');
-  assert(scrollBody.includes('syncViewportHeight();'), '#8 scroll 监听归位后补一次高度');
+  const scrollBinding = appSrc.match(/(?:window\.visualViewport|vv)\.addEventListener\('scroll', \(\) => \{([\s\S]*?)\n  \}\);/);
+  assert(Boolean(scrollBinding), '#8 注册 visualViewport scroll 监听');
+  const scrollBody = scrollBinding?.[1] || '';
+  assert(scrollBody.includes('requestAnimationFrame') && scrollBody.includes('viewportScrollRaf'), '#8 同帧视口滚动合并归位');
+  assert(/if \(vv\.offsetTop > 0\) window\.scrollTo\(0, 0\)/.test(scrollBody), '#8 视觉视口偏移时归零窗口，不跳过键盘开启态');
+  assert(/if \(!isKeyboardLikelyOpen\(\)\) syncViewportHeight\(\)/.test(scrollBody), '#8 键盘收起时同步恢复高度');
   const foIdx = appSrc.indexOf("document.addEventListener('focusout'");
   const foBody = appSrc.slice(foIdx, foIdx + 900);
   const syncInFo = foBody.indexOf('syncViewportHeight();');
@@ -1633,7 +1633,8 @@ section('v1.3.2 编辑选字 + 菜单竖排与锚定');
   const groupSrcV142 = read('js/group-chat.js');
   const appSrcV142 = read('js/app.js');
   const htmlV142 = readFileSync(join(ROOT, 'index.html'), 'utf8');
-  assert(/isMediaRef\(m\.voiceUrl\)/.test(backupSrcV142), 'R-02 备份收集语音条 voiceUrl');
+  assert(backupSrcV142.includes('getMediaReferenceSlots(copy)') && mediaSrcV142.includes("['image', 'stickerImg', 'voiceUrl']"),
+    'R-02 备份通过共享媒体槽位收集语音条 voiceUrl');
   assert(/mp3: 'audio\/mpeg'/.test(mediaSrcV142) && /'audio\/mpeg': 'mp3'/.test(mediaSrcV142), 'R-02 音频 MIME 双向映射');
   assert(/BACKUP_FORMAT_VERSION = 4/.test(backupSrcV142) && /formatVersion: BACKUP_FORMAT_VERSION/.test(backupSrcV142), 'v1.6.5 备份格式版本 4（支持加密媒体封包 archive.enc）');
   assert(/\^data:\(\(\?:image\|audio\)/.test(mediaSrcV142), 'R-02 dataURL 接受 audio/*');
@@ -1648,9 +1649,10 @@ section('v1.3.2 编辑选字 + 菜单竖排与锚定');
     'R-01 方括号正则放宽到 1200 字并允许换行');
   assert(/echoRecovered/.test(read('js/tools.js')), 'R-01 恢复的改图带强意图标记');
   assert(/board-tpl-fold/.test(htmlV142), 'R-11 模板 chip 默认折叠');
-  const maintenance = htmlV142.match(/<section\b[^>]*data-profile-pane="maintenance"[\s\S]*?<\/section>/)?.[0] || '';
+  const management = htmlV142.match(/<section\b[^>]*data-profile-pane="manage"[\s\S]*?<\/section>/)?.[0] || '';
+  const maintenance = management.match(/<details\b[^>]*id="profileMaintenanceFold"[\s\S]*?<\/details>/)?.[0] || '';
   assert(maintenance.includes('id="clearCurrentChatBtn"') && maintenance.includes('id="deleteCharBtn"'),
-    'R-12 清空聊天与删除角色位于主页维护页，不在全局数据页');
+    'R-12 清空聊天与删除角色收在主页动态与管理的危险操作折叠区');
 }
 
 // =====================================================================
@@ -1795,8 +1797,11 @@ section('v1.3.2 编辑选字 + 菜单竖排与锚定');
     && clearChat.includes('char.dailyLogs = {}') && clearChat.includes('setActiveMessages([])')
     && !/\b(?:memoryMd|memoryMdPrev|memoryMdPending)\s*=/.test(clearChat),
     '清空聊天重置日志与当前分支水位，绝不覆写长期记忆及提案');
-  assert(read('js/backup.js').includes('copy?.settings?.refImage') && read('js/backup.js').includes('c?.refImage'),
-    'v1.5.1 backup collectMediaRefsByPriority 收录定妆 refImage');
+  const mediaSlotsSrc = read('js/media-store.js');
+  assert(read('js/backup.js').includes('getMediaReferenceSlots(copy)')
+    && mediaSlotsSrc.includes("['avatarImage', 'refImage', 'wallpaper']")
+    && mediaSlotsSrc.includes('addProfile(stateSnapshot?.settings)') && mediaSlotsSrc.includes('addProfile(char)'),
+    'v1.5.1 共享媒体槽位收录全局与角色的定妆 refImage');
   const charUi = read('js/ui-settings-char.js');
   assert(read('js/ui-profile.js').includes("'soulMd':'memoryMd'")
     && charUi.includes('scheduleSave({ charIds: [previous, id] })')

@@ -188,7 +188,7 @@ try {
   await openNewCharacter(page);
   assert(!(await page.locator('#companionHomeModal.show').count()), '冷启动新建无需先打开主页');
   await page.locator('#backToEditBtn').click();
-  await closeCompanionHome(page);
+  assert(!(await page.locator('#characterCreateModal.show').count()) && !(await page.locator('#companionHomeModal.show').count()), '新建关闭只返回原界面，不打开主页');
   await page.locator('#avatarText').click();
   await page.locator('#companionHomeModal.show').waitFor();
   assert(!(await page.locator('#charQuickMenu.show').count()), '头像仍只打开主页');
@@ -798,6 +798,7 @@ try {
       };
     });
     assert(created.name === '正常AI角色' && created.habits === '' && created.personality === '', '未编辑的新角色正常生成且仅在提交后清草稿', JSON.stringify(created));
+    assert(!(await p.locator('#characterCreateModal.show').count()) && !(await p.locator('#companionHomeModal.show').count()), '在线生成成功关闭创建弹窗，不打开主页');
   });
 
   await settingsRegression('I. v2 润色配置边界与上下文重置', async ({ p, requests, chatReplies }) => {

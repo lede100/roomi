@@ -818,6 +818,7 @@ export function appendGroupsToQuickMenu(menuEl) {
   addBtn.onclick = e => {
     e.stopPropagation();
     menuEl.classList.remove('show');
+    document.getElementById('companionSwitcherBtn')?.setAttribute('aria-expanded', 'false');
     openGroupCreateModal();
   };
   sep.appendChild(addBtn);
@@ -849,6 +850,7 @@ export function appendGroupsToQuickMenu(menuEl) {
       _hooks.renderHeader?.();
       _hooks.renderChat?.();
       menuEl.classList.remove('show');
+      document.getElementById('companionSwitcherBtn')?.setAttribute('aria-expanded', 'false');
     };
     item.appendChild(del);
     item.onclick = () => {
@@ -859,6 +861,7 @@ export function appendGroupsToQuickMenu(menuEl) {
       runtime.state.activeGroupId = g.id;
       scheduleSave();
       menuEl.classList.remove('show');
+      document.getElementById('companionSwitcherBtn')?.setAttribute('aria-expanded', 'false');
       renderGroupBar();
       renderBranchBar();
       _hooks.renderHeader?.();
