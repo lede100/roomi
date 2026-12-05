@@ -188,27 +188,47 @@ jobs:
             done
             return 1
           }
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            run_gradle assembleRelease
-            SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-            BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
-            echo "Using build-tools: $BUILD_TOOLS"
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
-            "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/app-aligned.apk
-            "$BUILD_TOOLS/apksigner" sign \
-              --ks /tmp/release.keystore \
-              --ks-key-alias "$KEY_ALIAS" \
-              --ks-pass env:KEYSTORE_PASSWORD \
-              --key-pass env:KEY_PASSWORD \
-              --out ../dist_apk/Roomi-release.apk \
-              /tmp/app-aligned.apk
-            "$BUILD_TOOLS/apksigner" verify --verbose ../dist_apk/Roomi-release.apk
-            rm -f /tmp/release.keystore /tmp/app-aligned.apk
-          else
-            echo "No signing secrets found, falling back to debug build."
-            run_gradle assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk ../dist_apk/Roomi-debug.apk
+          # 签名 secrets 必须齐全，否则直接失败。
+          # v2.0.2 之前这里是回退 assembleDebug，而 Publish 步骤只看 ref：main/tag 上缺
+          # secrets 会静默产出一个 debug 包并当成正式 Release 发出去，比构建失败危害更大。
+          # 现在四个 secret 逐个点名，缺一个就带着明确提示终止，不产出任何 APK。
+          MISSING=""
+          [ -n "$KEYSTORE_BASE64" ]   || MISSING="$MISSING KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || MISSING="$MISSING KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ]         || MISSING="$MISSING KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ]      || MISSING="$MISSING KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::缺少签名 secrets:$MISSING"
+            echo "构建终止：不再回退 debug 包，也不会发布 Release。" >&2
+            echo "请到 Settings → Secrets and variables → Actions 补齐后重跑本工作流。" >&2
+            exit 1
           fi
+
+          run_gradle assembleRelease
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+          "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/app-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks /tmp/release.keystore \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out ../dist_apk/Roomi-release.apk \
+            /tmp/app-aligned.apk
+          VERIFY_OUT="$("$BUILD_TOOLS/apksigner" verify --verbose ../dist_apk/Roomi-release.apk)"
+          echo "$VERIFY_OUT"
+          # apksigner verify 只要签名链成立就退出 0，单个 scheme 为 false 不会失败。
+          # 这里硬断言 v1/v2/v3 全为 true，避免低版本设备或旧校验路径漏签。
+          for scheme in v1 v2 v3; do
+            if ! grep -q "Verified using ${scheme} scheme.*: true" <<< "$VERIFY_OUT"; then
+              echo "::error::apksigner ${scheme} 校验未通过，拒绝产出该 APK"
+              exit 1
+            fi
+          done
+          echo "SIGNED_AND_VERIFIED: v1/v2/v3 all true"
+          rm -f /tmp/release.keystore /tmp/app-aligned.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -223,6 +243,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # 只允许发布经过 apksigner 签名的正式包。debug 包文件名是 Roomi-debug.apk，
+          # 这里显式拒绝，避免将来有人把 debug 回退逻辑加回来时污染 Release。
+          if [ ! -f dist_apk/Roomi-release.apk ]; then
+            echo "::error::未找到 dist_apk/Roomi-release.apk，拒绝发布（疑似构建了 debug 包或签名失败）" >&2
+            exit 1
+          fi
           PKG_VERSION="$(node -p "require('./package.json').version")"
           EXPECTED_TAG="v${PKG_VERSION}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
