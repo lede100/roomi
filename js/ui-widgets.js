@@ -44,6 +44,19 @@ export function renderWidgets(forceReloadIds = null) {
   const widgetList = document.getElementById('widgetList');
   const widgetCount = document.getElementById('widgetCount');
   widgetCount.textContent = state.widgets.length ? String(state.widgets.length) : '';
+  const createPanel = document.getElementById('boardCreatePanel');
+  if (createPanel) {
+    const owner = `${runtime.libraryEpoch || 0}:${state.activeCharId || ''}`;
+    const hasWidgets = String(state.widgets.length > 0);
+    if (createPanel.dataset.owner !== owner || createPanel.dataset.hasWidgets !== hasWidgets) {
+      createPanel.open = !state.widgets.length;
+      if (!createPanel.open && createPanel.contains(document.activeElement)) {
+        createPanel.querySelector('summary').focus({ preventScroll: true });
+      }
+    }
+    createPanel.dataset.owner = owner;
+    createPanel.dataset.hasWidgets = hasWidgets;
+  }
 
   if (!state.widgets.length) {
     runtime.iframeRegistry.clear();
@@ -52,7 +65,7 @@ export function renderWidgets(forceReloadIds = null) {
       <div class="empty-board">
         <div style="width:28px;height:28px;margin:0 auto 12px;">${getIconSvg('home')}</div>
         <div style="font-size:14px;color:var(--text);font-weight:600;margin-bottom:4px;">${escapeHtml(homeName)}里还是空的</div>
-        <div style="font-size:12px;">点上方快捷模板一键布置，或去聊天里说一句「帮我做个早睡打卡卡」</div>
+        <div style="font-size:12px;">在上方直接添加模板，或让伴侣帮你制作一个小组件</div>
       </div>`;
     return;
   }

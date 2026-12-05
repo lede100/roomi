@@ -109,12 +109,25 @@ async function exposeRuntime(page) {
   });
 }
 
+async function openCompanionHome(page) {
+  if (await page.locator('#companionHomeModal.show').count()) return;
+  // 避开头像 340ms 双击拍一拍窗口，保留真实点击入口。
+  await page.waitForTimeout(360);
+  await page.locator('#avatarText').click();
+  await page.locator('#companionHomeModal.show').waitFor();
+}
+
 async function resetViaUi(page) {
   const epoch = await page.evaluate(() => window.__v170.runtime.libraryEpoch || 0);
-  await page.evaluate(() => document.getElementById('resetAllBtn').click());
+  if (!(await page.locator('#settingsModal.show').count())) await page.locator('#openSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor();
+  await page.locator('#setTabBar [data-set-tab="data"]').click();
+  if (!(await page.locator('#accBackup').evaluate(el => el.open))) await page.locator('#accBackup > summary').click();
+  await page.locator('#accBackup #resetAllBtn').click();
   await poll(page, () => document.getElementById('appDialogBackdrop')?.classList.contains('show'));
   await page.locator('#appDialogConfirmBtn').click();
   await poll(page, before => (window.__v170.runtime.libraryEpoch || 0) > before && !window.__v170.runtime.isBusy && !window.__v170.runtime.libraryMutationBusy, epoch);
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
   await page.waitForTimeout(80);
 }
 
@@ -214,9 +227,9 @@ try {
       state.setActiveMessages(main.messages);
       return { other: structuredClone(other), soulMd: char.soulMd };
     });
-    await page.locator('#companionNameDisplay').click();
-    await page.locator('#companionHomeModal.show').waitFor();
-    await page.locator('#companionHomeNav [data-profile-tab="maintenance"]').click();
+    await openCompanionHome(page);
+    await page.locator('#companionHomeNav [data-profile-tab="manage"]').click();
+    if (!(await page.locator('#profileMaintenanceFold').evaluate(el => el.open))) await page.locator('#profileMaintenanceFold > summary').click();
     await page.locator('#clearCurrentChatBtn').click();
     await page.locator('#appDialogBackdrop.show').waitFor();
     await page.locator('#appDialogConfirmBtn').click();
@@ -671,8 +684,9 @@ try {
     await poll(page, () => window.__v170.ambient.getAmbientState().sleepEndsAt > Date.now() + 59 * 60 * 1000);
     assert.equal(await page.evaluate(() => window.__v170.runtime.state.settings.ambientTimerMin), 60);
 
-    await resetViaUi(page);
     await page.locator('#closeAmbientBtn').click();
+    await page.locator('#ambientModal.show').waitFor({ state: 'hidden' });
+    await resetViaUi(page);
     await page.locator('#ambientBtn').click();
     assert.equal(await page.locator('#ambientTimerSelect').inputValue(), '0');
     await page.evaluate(() => { document.getElementById('ambientTimerSelect').value = '60'; });
@@ -693,9 +707,8 @@ try {
       const group = createGroupChat('Lifecycle Group', [original.id, second.id]);
       return group.id;
     });
-    // v2.0.3 群聊统一从独立下拉箭头进入；名字仍只打开主页。
-    await page.locator('#companionNameDisplay').click();
-    await page.locator('#companionHomeModal.show').waitFor();
+    // 头像打开主页；包含名字的切换按钮打开角色与群聊菜单。
+    await openCompanionHome(page);
     await page.locator('#closeCompanionHomeBtn').click();
     await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
     await page.locator('#companionSwitcherBtn').click();

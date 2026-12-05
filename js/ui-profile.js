@@ -144,6 +144,7 @@ export function initProfileUI(ctx, character) {
     $('soulUpdatedDate').textContent = formatShortDate(c.soulUpdatedAt) || '尚未编辑';
     $('memoryUpdatedDate').textContent = formatShortDate(c.memoryUpdatedAt) || '尚未编辑';
     $('memoryPendingDot').hidden = !c.memoryMdPending;
+    $('memoryEntryHint').textContent = c.memoryMdPending ? '有待采纳的记忆提案' : '长期记忆与整理';
     renderLogs(); renderWorldbook();
   }
   function renderLogs() {

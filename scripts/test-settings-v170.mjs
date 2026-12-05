@@ -247,6 +247,18 @@ async function openSettings(page, tab = 'model', modelTab = 'chat') {
   if (tab === 'model') await page.locator(`#modelSubTabBar [data-model-tab="${modelTab}"]`).click();
 }
 
+async function openCompanionHome(page) {
+  if (await page.locator('#companionHomeModal.show').count()) return;
+  // 等待越过头像 340ms 双击拍一拍窗口，再走真实单击入口。
+  await page.waitForTimeout(360);
+  await page.locator('#avatarText').click();
+  await page.locator('#companionHomeModal.show').waitFor();
+}
+
+async function expandDetails(page, id) {
+  if (!(await page.locator(`#${id}`).evaluate(el => el.open))) await page.locator(`#${id} > summary`).click();
+}
+
 async function openCompanionMenu(page) {
   if (await page.locator('#companionHomeModal.show').count()) {
     await page.locator('#closeCompanionHomeBtn').click();
@@ -255,8 +267,15 @@ async function openCompanionMenu(page) {
     if (await page.locator('#appDialogBackdrop.show').count()) await page.locator('#appDialogConfirmBtn').click();
     await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
   }
-  await page.locator('#companionSwitcherBtn').click();
+  if (!(await page.locator('#charQuickMenu.show').count())) await page.locator('#companionSwitcherBtn').click();
   await page.locator('#charQuickMenu.show').waitFor();
+}
+
+async function openNewCharacter(page) {
+  await openCompanionMenu(page);
+  await page.locator('#charQuickMenu #newCharacterBtn').click();
+  await page.locator('#characterCreateModal.show').waitFor();
+  assert.equal(await page.locator('#charQuickMenu.show').count(), 0, '菜单新建后收起快捷菜单');
 }
 
 async function configureChat(page, base, key, model) {
@@ -434,7 +453,8 @@ await runCase('optional settings labels preserve defaults and chat submission', 
   scope: '真实设置标签、引导文案、保存和重载；对话配置使用本地 HTTP fixture，不调用外部模型'
 }, async page => {
   const optionalKeys = ['imgProvider', 'ttsProvider', 'thinkingMode', 'tempMode', 'contextMode',
-    'utilityBaseUrl', 'utilityApiKey', 'utilityModel', 'userMd', 'theme', 'fontSize'];
+    'utilityBaseUrl', 'utilityApiKey', 'utilityModel', 'userMd', 'theme', 'fontSize',
+    'curatorAutoMerge', 'debounceSend', 'autoGreetOnOpen', 'groupMemory'];
   const readOptional = () => page.evaluate(async keys => {
     const { runtime } = await import('/js/state.js');
     return Object.fromEntries(keys.map(key => [key, runtime.state.settings[key]]));
@@ -452,9 +472,24 @@ await runCase('optional settings labels preserve defaults and chat submission', 
   const hint = await modelHint.textContent();
   for (const pattern of [/地址|URL/i, /Key/i, /模型/, /必需|必填|需要|只需/, /离线/, /演示/, /无需|不用|不需要|不配置/]) assert.match(hint, pattern);
   await page.locator('#setTabBar [data-set-tab="data"]').click();
+  assert.deepEqual(await page.locator('#setTabBar [data-set-tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.setTab)), ['model', 'data'], '全局设置仍只有模型和数据两页');
+  const groups = {
+    accChat: ['cfgCuratorAutoMerge', 'cfgDebounceSend', 'cfgAutoGreet', 'cfgGroupMemory'],
+    accInteraction: ['cfgDailyNotify', 'cfgContextNotify', 'cfgPrivacyLock', 'setPrivacyPinBtn'],
+    accAppearance: ['cfgFontSize', 'cfgLineHeight', 'themePicker'],
+    accBackup: ['exportDataBtn', 'importDataBtn', 'cfgAutoBackup', 'resetAllBtn']
+  };
+  for (const [id, controls] of Object.entries(groups)) {
+    assert.equal(await page.locator(`#settingsModal [data-set-pane="data"] #${id}`).evaluate(el => el.tagName), 'DETAILS');
+    assert.equal(await page.evaluate(({ id, controls }) => controls.every(control => document.getElementById(control)?.closest('details')?.id === id), { id, controls }), true, `${id} 包含对应控件且不混入其他折叠区`);
+  }
+  await expandDetails(page, 'accChat');
+  for (const id of groups.accChat) assert(await page.locator(`#${id}`).isVisible(), `${id} 可从聊天与记忆折叠区访问`);
+  await page.locator('#accChat > summary').click();
+  assert(await page.locator('#settingsModal #saveSettingsRow #saveSettingsBtn').isVisible(), '全局保存栏保留在折叠区外');
   assert(await page.locator('#dataSettingsHint').isVisible());
-  assert.match(await page.locator('#dataSettingsHint').textContent(), /默认/);
-  assert.match(await page.locator('#dataSettingsHint').textContent(), /开始|使用/);
+  assert.match(await page.locator('#dataSettingsHint').textContent(), /按需调整/);
+  assert.match(await page.locator('#dataSettingsHint').textContent(), /保存并应用/);
   assert.equal((await page.locator('#openUserMdBtn .optional-label').textContent()).trim(), '可选');
   assert(await page.locator('#openUserMdBtn .optional-label').isVisible());
   assert.equal(await page.locator('.optional-label input, .optional-label select, .optional-label textarea').count(), 0, '可选标签不是新增必填控件');
@@ -489,8 +524,7 @@ await runCase('global save never commits unopened or discarded companion autoRea
   scope: '真实主页独立保存、冷启动与放弃草稿后全局保存；断言运行态及重载后的存档'
 }, async page => {
   const openAppearance = async () => {
-    await page.locator('#companionNameDisplay').click();
-    await page.locator('#companionHomeModal.show').waitFor();
+    await openCompanionHome(page);
     await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
     if (!(await page.locator('#accCharAdvanced').evaluate(el => el.open))) await page.locator('#accCharAdvanced > summary').click();
   };
@@ -546,16 +580,14 @@ await runCase('character creation close paths keep the original page and invalid
     assert.equal(await page.locator('.tab-btn.active').getAttribute('data-tab'), '1', '回到原看板页');
   };
   for (const close of closePaths) {
-    await page.locator('#newCharacterBtn').click();
-    await page.locator('#characterCreateModal.show').waitFor();
+    await openNewCharacter(page);
     assert.equal((await page.locator('#backToEditBtn').textContent()).trim(), '关闭');
     const gate = holdNext('/create-close/v1/chat/completions', { choices: [{ message: { content: JSON.stringify({ name: '迟到角色', persona: '迟到', greeting: '迟到' }) } }] });
     await page.locator('#gbGenerateBtn').click();
     await withTimeout(gate.arrived, 'generation before close');
     await close();
     await assertClosed();
-    await page.locator('#newCharacterBtn').click();
-    await page.locator('#characterCreateModal.show').waitFor();
+    await openNewCharacter(page);
     const response = page.waitForResponse(r => r.url() === localA('/create-close/v1/chat/completions'));
     gate.open();
     await response;
@@ -565,14 +597,14 @@ await runCase('character creation close paths keep the original page and invalid
     await page.locator('#backToEditBtn').click();
     await assertClosed();
   }
-  await page.locator('#newCharacterBtn').click();
+  await openNewCharacter(page);
   await page.locator('#charTplPicker [data-char-tpl]').first().click();
   await assertClosed();
   assert.equal(await page.evaluate(async () => (await import('/js/state.js')).runtime.state.characters.length), initialCount + 1);
   await page.evaluate(async () => {
     Object.assign((await import('/js/state.js')).runtime.state.settings, { apiKey: '', utilityApiKey: '' });
   });
-  await page.locator('#newCharacterBtn').click();
+  await openNewCharacter(page);
   await page.locator('#gbGenerateBtn').click();
   await assertClosed();
   assert.equal(await page.evaluate(async () => (await import('/js/state.js')).runtime.state.characters.length), initialCount + 2, '离线创建成功仍关闭自身');
@@ -584,9 +616,12 @@ await runCase('widget more menu interactions preserve frames and state', {
 }, async page => {
   await page.evaluate(async () => { (await import('/js/state.js')).runtime.state.settings.autoReact = false; });
   await page.locator('.tab-btn[data-tab="1"]').click();
-  await page.locator('.board-tpl-fold > summary').click();
+  assert((await page.locator('#widgetList .widget-card').count()) > 0, '默认小窝已有组件');
+  assert.equal(await page.locator('#boardCreatePanel').evaluate(el => el.open), false, '已有组件时添加面板默认收起');
+  await expandDetails(page, 'boardCreatePanel');
   await page.locator('#boardTplBar [data-board-tpl="todo"]').click();
   const todoId = await page.locator('#widgetList .widget-card').first().getAttribute('data-widget-card');
+  await expandDetails(page, 'boardCreatePanel');
   await page.locator('#boardTplBar [data-board-tpl="saving"]').click();
   const savingId = await page.locator('#widgetList .widget-card').first().getAttribute('data-widget-card');
   const todo = page.locator(`[data-widget-card="${todoId}"]`);
@@ -683,6 +718,24 @@ await runCase('widget more menu interactions preserve frames and state', {
     const { runtime } = await import('/js/state.js');
     return !runtime.state.widgets.some(w => w.id === id) && !Object.hasOwn(runtime.state.widgetStates, id);
   }, todoId), '确认移除才删除组件和其状态');
+
+  // 删除最后一张卡时应主动展开添加入口，首次添加后重新收起。
+  if (await page.locator('#boardCreatePanel').evaluate(el => el.open)) await page.locator('#boardCreatePanel > summary').click();
+  const remainingIds = await page.locator('#widgetList .widget-card').evaluateAll(cards => cards.map(card => card.dataset.widgetCard));
+  for (const id of remainingIds) {
+    const card = page.locator(`[data-widget-card="${id}"]`);
+    await openMore(card);
+    await card.locator('[data-act="del"]').click();
+    await page.locator('#appDialogBackdrop.show').waitFor();
+    await page.locator('#appDialogConfirmBtn').click();
+    await card.waitFor({ state: 'detached' });
+  }
+  assert.equal(await page.locator('#widgetList .widget-card').count(), 0);
+  assert.equal(await page.locator('#boardCreatePanel').evaluate(el => el.open), true, '空小窝自动展开添加面板');
+  await expandDetails(page, 'boardCreatePanel');
+  await page.locator('#boardTplBar [data-board-tpl="todo"]').click();
+  await page.locator('#widgetList .widget-card').waitFor();
+  assert.equal(await page.locator('#boardCreatePanel').evaluate(el => el.open), false, '空小窝添加首个组件后收起面板');
 });
 
 await runCase('SS-02 privacy lock: pure keyboard, inert, focus, repeat lifecycle', {
@@ -694,7 +747,7 @@ await runCase('SS-02 privacy lock: pure keyboard, inert, focus, repeat lifecycle
   await page.locator('#sendBtn').click();
   await page.waitForTimeout(1000);
   await openSettings(page, 'data');
-  await page.locator('#accInteraction > summary').click();
+  await expandDetails(page, 'accInteraction');
   await page.locator('#setPrivacyPinBtn').click();
   await page.waitForFunction(() => document.getElementById('privacyLockOverlay').contains(document.activeElement), null, { timeout: 5000 });
   for (let i = 0; i < 16; i++) {
@@ -780,13 +833,12 @@ await runCase('SS-03 auto-lock keeps an existing ordinary dialog behind PIN', {
   scope: '真实普通 showConfirm + Capacitor 前后台时钟 fixture；验证非授权对话框 inert、焦点/点击隔离与遮罩层级'
 }, async page => {
   await openSettings(page, 'data');
-  await page.locator('#accInteraction > summary').click();
+  await expandDetails(page, 'accInteraction');
   await page.locator('#setPrivacyPinBtn').click();
   await clickPin(page, '2468');
   await page.locator('#saveSettingsBtn').click();
   await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
-  await page.locator('#companionNameDisplay').click();
-  await page.locator('#companionHomeModal.show').waitFor();
+  await openCompanionHome(page);
   await page.evaluate(async () => {
     const { showConfirm } = await import('./js/ui-dialog.js');
     window.__ordinaryDialog = { settled: false, result: null };
@@ -1010,7 +1062,8 @@ await runCase('SS-06 TTS preview normal, stale config, close and reset', {
   await page.locator('#ttsTestBtn').click();
   await withTimeout(resetGate.arrived, 'tts reset arrived');
   await page.locator('#setTabBar [data-set-tab="data"]').click();
-  await page.locator('#resetAllBtn').click();
+  await expandDetails(page, 'accBackup');
+  await page.locator('#accBackup #resetAllBtn').click();
   await page.locator('#appDialogBackdrop.show').waitFor();
   await page.locator('#appDialogConfirmBtn').click();
   await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
@@ -1028,7 +1081,7 @@ for (const operation of ['import', 'reset']) {
     scope: '真实导入/重置确认后暂停 StorageAdapter 写入；模拟后台自动锁屏；验证普通关闭拒绝及内部令牌/高度清理'
   }, async page => {
     await openSettings(page, 'data');
-    await page.locator('#accInteraction > summary').click();
+    await expandDetails(page, 'accInteraction');
     await page.locator('#setPrivacyPinBtn').click();
     await clickPin(page, '2468');
     await page.locator('#saveSettingsBtn').click();
@@ -1053,7 +1106,8 @@ for (const operation of ['import', 'reset']) {
     if (operation === 'import') {
       await page.setInputFiles('#importFileInput', { name: 'settings-close.json', mimeType: 'application/json', buffer: Buffer.from(payload) });
     } else {
-      await page.locator('#resetAllBtn').click();
+      await expandDetails(page, 'accBackup');
+      await page.locator('#accBackup #resetAllBtn').click();
     }
     await page.locator('#appDialogBackdrop.show').waitFor();
     await page.locator('#appDialogConfirmBtn').click();
@@ -1114,7 +1168,7 @@ await runCase('SS-09 flush false preserves panel/drafts and defers notifications
   await page.waitForFunction(() => !document.getElementById('settingsModal').classList.contains('show'));
   await page.waitForFunction(() => window.__cap.notificationCancels >= 1);
   await openSettings(page, 'data');
-  await page.locator('#accInteraction > summary').click();
+  await expandDetails(page, 'accInteraction');
   await page.locator('#cfgDailyNotify').check();
   await page.evaluate(() => {
     window.__cap.notificationCancels = 0;
@@ -1232,8 +1286,7 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
 
   // v2 角色形象与专属模型：伴侣主页表单只有点击保存才提交；切换角色不得把未保存草稿写进旧角色
   await page.locator('#closeSettingsBtn').click();
-  await page.locator('#companionNameDisplay').click();
-  await page.locator('#companionHomeModal.show').waitFor();
+  await openCompanionHome(page);
   const oldId = await page.evaluate(async () => (await import('/js/state.js')).runtime.state.activeCharId);
   const savedRole = await page.evaluate(async oldId => {
     const { runtime } = await import('/js/state.js');
@@ -1250,9 +1303,8 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   await page.locator('#appDialogBackdrop.show').waitFor();
   await page.locator('#appDialogConfirmBtn').click();
   await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
-  await page.locator('#newCharacterBtn').click();
-  await page.locator('#characterCreateModal.show').waitFor();
-  assert.equal(await page.locator('#charQuickMenu.show').count(), 0, '放弃主页草稿后直接从顶栏新建');
+  await openNewCharacter(page);
+  assert.equal(await page.locator('#charQuickMenu.show').count(), 0, '放弃主页草稿后经菜单新建，创建时菜单已收起');
   await page.locator('#charTplPicker [data-char-tpl]').first().click();
   await page.waitForFunction(async oldId => {
     const { runtime } = await import('/js/state.js');
@@ -1281,8 +1333,7 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   await openCompanionMenu(page);
   await page.locator('#charQuickMenu .char-quick-item:not(.active)').filter({ hasText: savedRole.name }).click();
   await page.waitForFunction(async oldId => (await import('/js/state.js')).runtime.state.activeCharId === oldId, oldId);
-  await page.locator('#companionNameDisplay').click();
-  await page.locator('#companionHomeModal.show').waitFor();
+  await openCompanionHome(page);
   await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
   if (!(await page.locator('#accCharAdvanced').evaluate(el => el.open))) await page.locator('#accCharAdvanced > summary').click();
   const backFields = await page.evaluate(() => ({
@@ -1315,7 +1366,7 @@ await runCase('forgot-password reset failure preserves library and restores remi
   scope: '真实 PIN/忘记密码确认 UI；提醒为受控持久化 fixture，meta.clear 故障注入；不是自然存储失败'
 }, async page => {
   await openSettings(page, 'data');
-  await page.locator('#accInteraction > summary').click();
+  await expandDetails(page, 'accInteraction');
   await page.locator('#setPrivacyPinBtn').click();
   await clickPin(page, '1357');
   await page.locator('#saveSettingsBtn').click();

@@ -97,6 +97,14 @@ async function runCase(name, fn) {
   }
 }
 
+async function requestResetViaUi(page) {
+  if (!(await page.locator('#settingsModal.show').count())) await page.locator('#openSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor();
+  await page.locator('#setTabBar [data-set-tab="data"]').click();
+  if (!(await page.locator('#accBackup').evaluate(el => el.open))) await page.locator('#accBackup > summary').click();
+  await page.locator('#accBackup #resetAllBtn').click();
+}
+
 async function confirmImport(page) {
   await page.locator('#appDialogBackdrop.show').waitFor({ timeout: 10000 });
   await page.click('#appDialogConfirmBtn');
@@ -699,7 +707,7 @@ try {
       window.resetOldState = runtime.state;
       await reminders.restoreScheduledReminders({ strict: true });
     });
-    await page.evaluate(() => { document.getElementById('resetAllBtn').click(); });
+    await requestResetViaUi(page);
     await page.locator('#appDialogBackdrop.show').waitFor();
     await page.evaluate(() => {
       const original = IDBObjectStore.prototype.clear; window.originalResetClear = original; window.resetClearFailures = 1;
@@ -729,7 +737,8 @@ try {
     assert.deepEqual(out.nativeIds, [2002]);
 
     // 补偿本身的异步异常必须上抛到 UI，不能仍声称旧提醒已完整恢复。
-    await page.evaluate(() => { document.getElementById('warnToastText').textContent = ''; document.getElementById('resetAllBtn').click(); });
+    await page.evaluate(() => { document.getElementById('warnToastText').textContent = ''; });
+    await requestResetViaUi(page);
     await page.locator('#appDialogBackdrop.show').waitFor();
     await page.evaluate(() => {
       const original = window.originalResetClear; window.resetClearFailures = 1; window.resetScheduleFailures = 1;

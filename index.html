@@ -208,21 +208,29 @@
       <!-- RIGHT PANE: Companion Widget Board -->
       <section class="pane pane-board">
         <div class="board-scroll" id="boardScroll">
-          <section class="board-create" aria-label="创建小组件">
-            <div class="board-toolbar"><span>添加小组件</span><button type="button" class="new-widget-btn" id="askNewWidgetBtn">+ 自定义</button></div>
-            <div class="quick-bar" id="quickBar">
-              <button type="button" class="chip" data-prompt="帮我做一个早睡监督打卡卡，我每次打卡你要夸我"><span data-icon="moon"></span> 早睡打卡卡</button>
-              <button type="button" class="chip" data-prompt="今晚不知道吃什么，给我现做一个美食决定转盘"><span data-icon="home"></span> 吃什么转盘</button>
-              <button type="button" class="chip" data-prompt="帮我做一个我们一起去旅行的倒计时组件"><span data-icon="clock"></span> 旅行倒计时</button>
-              <button type="button" class="chip" data-prompt="帮我做个心情玻璃罐，我点情绪就能往里丢一颗彩球"><span data-icon="cloud"></span> 心情玻璃罐</button>
+          <details class="board-create" id="boardCreatePanel" aria-label="创建小组件" open>
+            <summary class="board-toolbar"><span><span data-icon="plus"></span>添加小组件</span><span data-icon="chevronRight"></span></summary>
+            <div class="board-create-body">
+              <section class="board-add-group" aria-label="让 AI 制作">
+                <div class="board-add-heading"><span>让 AI 制作</span><button type="button" class="new-widget-btn" id="askNewWidgetBtn">自定义需求</button></div>
+                <div class="quick-bar" id="quickBar">
+                  <button type="button" class="chip" data-prompt="帮我做一个早睡监督打卡卡，我每次打卡你要夸我"><span data-icon="moon"></span> 早睡打卡卡</button>
+                  <button type="button" class="chip" data-prompt="今晚不知道吃什么，给我现做一个美食决定转盘"><span data-icon="home"></span> 吃什么转盘</button>
+                  <button type="button" class="chip" data-prompt="帮我做一个我们一起去旅行的倒计时组件"><span data-icon="clock"></span> 旅行倒计时</button>
+                  <button type="button" class="chip" data-prompt="帮我做个心情玻璃罐，我点情绪就能往里丢一颗彩球"><span data-icon="cloud"></span> 心情玻璃罐</button>
+                </div>
+              </section>
+              <section class="board-add-group" aria-label="直接添加模板">
+                <div class="board-add-heading"><span>直接添加模板</span><small>无需生成</small></div>
+                <div class="board-tpl-bar" id="boardTplBar">
+                  <button type="button" class="board-tpl-chip" data-board-tpl="period"><span data-icon="calendar"></span>贴心小日历</button>
+                  <button type="button" class="board-tpl-chip" data-board-tpl="todo"><span data-icon="checkSquare"></span>共享小清单</button>
+                  <button type="button" class="board-tpl-chip" data-board-tpl="saving"><span data-icon="heart"></span>存钱小目标</button>
+                  <button type="button" class="board-tpl-chip" data-board-tpl="dice"><span data-icon="sparkles"></span>今天听谁的</button>
+                </div>
+              </section>
             </div>
-            <details class="board-tpl-fold"><summary>直接添加模板</summary><div class="board-tpl-bar" id="boardTplBar">
-              <button type="button" class="board-tpl-chip" data-board-tpl="period"><span data-icon="calendar"></span>贴心小日历</button>
-              <button type="button" class="board-tpl-chip" data-board-tpl="todo"><span data-icon="checkSquare"></span>共享小清单</button>
-              <button type="button" class="board-tpl-chip" data-board-tpl="saving"><span data-icon="heart"></span>存钱小目标</button>
-              <button type="button" class="board-tpl-chip" data-board-tpl="dice"><span data-icon="sparkles"></span>今天听谁的</button>
-            </div></details>
-          </section>
+          </details>
           <div id="widgetList" class="muse-widget-list"></div>
         </div>
       </section>
@@ -510,12 +518,35 @@
 
       <!-- Tab 3: Data -->
       <div class="set-pane" data-set-pane="data">
-        <p class="settings-intro" id="dataSettingsHint">以下设置均可稍后调整，保持默认即可开始聊天。</p>
-        <button type="button" class="muse-user-card" id="openUserMdBtn"><span data-icon="idCard"></span><span><strong>我的档案 <span class="optional-label">可选</span></strong><small>USER.md · 让每位伴侣更了解你</small></span><span data-icon="chevronRight"></span></button>
-        <label class="toggle-row"><span>冷启动时自动采纳记忆提案</span><input id="cfgCuratorAutoMerge" type="checkbox" /></label>
+        <p class="settings-intro" id="dataSettingsHint">按需调整，修改后点底部「保存并应用」。</p>
+        <button type="button" class="muse-user-card" id="openUserMdBtn"><span data-icon="idCard"></span><span><strong>我的档案 <span class="optional-label">可选</span></strong><small>让每位伴侣更了解你</small></span><span data-icon="chevronRight"></span></button>
+        <details class="set-accordion data-card" id="accChat">
+          <summary>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">聊天与记忆</span></span>
+            <span class="acc-badge">回复 · 问候 · 整理</span>
+          </summary>
+          <div class="acc-body">
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">合并连发消息<small class="setting-description">1.8 秒内连续发出的消息一起回复</small></span>
+              <input id="cfgDebounceSend" type="checkbox" />
+            </label>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">久别后的主动问候<small class="setting-description">通常在超过 4 小时未聊天后开启</small></span>
+              <input id="cfgAutoGreet" type="checkbox" checked />
+            </label>
+            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">记住群聊趣事<small class="setting-description">回到私聊时，也能接上群里的话题</small></span>
+              <input id="cfgGroupMemory" type="checkbox" checked />
+            </label>
+            <label class="toggle-row" style="margin-bottom:0;padding:8px 10px;background:var(--surface);">
+              <span style="font-size:12.5px;">启动时自动采纳记忆提案<small class="setting-description">关闭时，需在伴侣的记忆页确认提案</small></span>
+              <input id="cfgCuratorAutoMerge" type="checkbox" />
+            </label>
+          </div>
+        </details>
         <details class="set-accordion data-card" id="accAppearance">
           <summary>
-            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">外观与阅读排版</span></span>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">显示与阅读</span></span>
             <span class="acc-badge" id="accAppearanceBadge">暖纸张</span>
           </summary>
           <div class="acc-body">
@@ -562,18 +593,10 @@
 
         <details class="set-accordion data-card" id="accInteraction">
           <summary>
-            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">互动与隐私锁</span></span>
-            <span class="acc-badge">连发 · 问候 · 锁</span>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">通知与隐私</span></span>
+            <span class="acc-badge" id="accInteractionBadge">提醒 · 隐私锁</span>
           </summary>
           <div class="acc-body">
-            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
-              <span style="font-size:12.5px;">连发攒句：1.8 秒内连续发消息合并后再回复</span>
-              <input id="cfgDebounceSend" type="checkbox" />
-            </label>
-            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
-              <span style="font-size:12.5px;">久违（超 4 小时）打开时，TA 主动先发问候</span>
-              <input id="cfgAutoGreet" type="checkbox" checked />
-            </label>
             <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
               <span style="font-size:12.5px;">每日早晚安手机通知</span>
               <input id="cfgDailyNotify" type="checkbox" />
@@ -585,10 +608,6 @@
             <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
               <span style="font-size:12.5px;">情境记挂：聊到面试/发烧等时间点，到点提醒我</span>
               <input id="cfgContextNotify" type="checkbox" />
-            </label>
-            <label class="toggle-row" style="margin-bottom:8px;padding:8px 10px;background:var(--surface);">
-              <span style="font-size:12.5px;">记住群聊趣事（回私聊能接茬）</span>
-              <input id="cfgGroupMemory" type="checkbox" checked />
             </label>
             <label class="toggle-row" style="margin-bottom:6px;padding:8px 10px;background:var(--surface);">
               <span style="font-size:12.5px;">4 位隐私锁 + 切后台防窥遮罩</span>
@@ -603,8 +622,8 @@
 
         <details class="set-accordion data-card" id="accBackup">
           <summary>
-            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">备份与记录管理</span></span>
-            <span class="acc-badge" id="accBackupBadge">卸载不丢</span>
+            <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">备份与数据</span></span>
+            <span class="acc-badge" id="accBackupBadge">导出 · 恢复</span>
           </summary>
           <div class="acc-body">
             <div class="btn-row" style="margin-top:0;">
@@ -629,6 +648,10 @@
             <div class="hint" style="margin:6px 0 0;">
               安卓端直存手机「文档 / Roomi」，卸载 App 不会删除；含 Key 备份强制要求设置口令加密（不设口令请取消勾选含 Key）。
             </div>
+            <div class="settings-danger-zone">
+              <button type="button" class="text-link-btn danger" id="resetAllBtn">重置全部本地数据</button>
+              <p class="hint">清空所有角色、聊天与小组件，操作前请先备份。</p>
+            </div>
           </div>
         </details>
 
@@ -639,9 +662,6 @@
           </div>
         </div>
 
-        <div style="text-align:center;margin:14px 0 4px;">
-          <button type="button" class="text-link-btn danger" id="resetAllBtn">重置全部本地数据</button>
-        </div>
       </div>
       </div>
 
@@ -653,11 +673,13 @@
 
   <!-- Muse companion workspace -->
   <div class="muse-fullscreen" id="companionHomeModal" role="dialog" aria-modal="true" aria-label="伴侣主页" tabindex="-1"><div class="muse-home-inner">
-    <div class="muse-top-actions"><button type="button" class="muse-round" id="closeCompanionHomeBtn" aria-label="关闭伴侣主页"><span data-icon="close"></span></button><button type="button" class="muse-round" id="exportCharBtn" aria-label="导出角色卡"><span data-icon="upload"></span></button></div>
+    <div class="muse-top-actions"><button type="button" class="muse-round" id="closeCompanionHomeBtn" aria-label="关闭伴侣主页"><span data-icon="close"></span></button><span class="muse-page-title">伴侣主页</span><button type="button" class="muse-round" id="exportCharBtn" aria-label="导出角色卡"><span data-icon="upload"></span></button></div>
     <header class="muse-identity">
       <div class="muse-avatar-wrap"><input type="file" id="charAvatarInput" accept="image/png,image/jpeg,image/webp" hidden /><button type="button" class="muse-avatar" id="avatarEditBtn" aria-label="更换伴侣头像"></button><span class="muse-avatar-pencil" data-icon="edit"></span></div>
-      <div class="muse-name-row"><h1 id="companionHomeName"></h1><button type="button" class="muse-edit-inline" id="editCompanionBtn" aria-label="编辑基本信息" title="编辑基本信息"><span data-icon="edit"></span></button></div>
-      <p id="companionHomeStatus"></p>
+      <div class="muse-identity-details">
+        <div class="muse-name-row"><h1 id="companionHomeName"></h1><button type="button" class="muse-edit-inline" id="editCompanionBtn" aria-label="编辑基本信息" title="编辑基本信息"><span data-icon="edit"></span></button></div>
+        <p id="companionHomeStatus"></p>
+      </div>
     </header>
     <div class="muse-character-switcher">
       <div class="muse-character-list" id="profileCharacterList" role="group" aria-label="切换伴侣"></div>
@@ -670,8 +692,8 @@
     </nav>
     <section id="profileCorePane" data-profile-pane="core" class="muse-page active" role="tabpanel" aria-labelledby="profileCoreTab">
       <div class="muse-document-grid">
-        <button type="button" class="muse-document-card soul" id="openSoulMdBtn"><strong>人设</strong><span>请谨慎访问</span><footer><time id="soulUpdatedDate"></time><i data-icon="heart"></i></footer></button>
-        <button type="button" class="muse-document-card memory" id="openMemoryMdBtn"><b class="muse-pending-dot" id="memoryPendingDot" hidden aria-label="有待采纳提案"></b><strong>记忆</strong><span>请谨慎访问</span><footer><time id="memoryUpdatedDate"></time><i data-icon="cloud"></i></footer></button>
+        <button type="button" class="muse-document-card soul" id="openSoulMdBtn"><span class="muse-document-info"><strong>人设</strong><small>性格、说话方式与相处边界</small></span><span class="muse-document-meta"><time id="soulUpdatedDate"></time><span data-icon="chevronRight"></span></span></button>
+        <button type="button" class="muse-document-card memory" id="openMemoryMdBtn"><span class="muse-document-info"><strong>记忆 <b class="muse-pending-dot" id="memoryPendingDot" hidden aria-label="有待采纳提案"></b></strong><small id="memoryEntryHint">长期记忆与整理</small></span><span class="muse-document-meta"><time id="memoryUpdatedDate"></time><span data-icon="chevronRight"></span></span></button>
       </div>
       <details class="muse-fold" id="profileLogsFold"><summary><span data-icon="clock"></span>近期日志 <small class="acc-badge">近 30 天</small><span data-icon="chevronRight"></span></summary><div id="profileDailyLogs"></div></details>
       <details class="muse-fold" id="profileWorldbookFold"><summary><span data-icon="book"></span>世界书 <small class="acc-badge">全局与本角色</small><span data-icon="chevronRight"></span></summary>

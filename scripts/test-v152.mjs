@@ -1549,5 +1549,105 @@ await check('在途写入不能为更新的未排队变更证明已提交', asyn
   });
 }
 
+await check('三页整理保留原入口并将设置放入对应分组', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  const details = id => html.match(new RegExp(`<details\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)<\\/details>`))?.[1] || '';
+  const groups = {
+    accChat: ['cfgDebounceSend', 'cfgAutoGreet', 'cfgGroupMemory', 'cfgCuratorAutoMerge'],
+    accAppearance: ['themePicker', 'cfgFontFamily', 'cfgFontSize', 'cfgLineHeight', 'cfgHaptics'],
+    accInteraction: ['cfgDailyNotify', 'cfgNotifyMorning', 'cfgNotifyNight', 'cfgContextNotify', 'cfgPrivacyLock', 'setPrivacyPinBtn'],
+    accBackup: ['exportDataBtn', 'importDataBtn', 'exportChatTxtBtn', 'cfgAutoBackup', 'cfgBackupIncludeKeys', 'resetAllBtn']
+  };
+  for (const [id, controls] of Object.entries(groups)) {
+    const group = details(id);
+    assert.ok(group, `缺少分组 ${id}`);
+    for (const control of controls) {
+      assert.ok(group.includes(`id="${control}"`), `${control} 必须位于 ${id}`);
+      assert.equal(html.split(`id="${control}"`).length - 1, 1, `${control} 只能保留一个入口`);
+    }
+  }
+  const panel = details('boardCreatePanel');
+  for (const id of ['quickBar', 'askNewWidgetBtn', 'boardTplBar']) assert.ok(panel.includes(`id="${id}"`));
+  assert.equal((panel.match(/data-prompt=/g) || []).length, 4);
+  assert.equal((panel.match(/data-board-tpl=/g) || []).length, 4);
+  assert.ok(panel.includes('让 AI 制作') && panel.includes('直接添加模板'));
+  assert.ok(!panel.includes('<details'), '添加模板不再多套一层折叠');
+  assert.ok(html.indexOf('id="boardCreatePanel"') < html.indexOf('id="widgetList"'));
+  for (const id of ['openSoulMdBtn', 'openMemoryMdBtn', 'memoryPendingDot', 'memoryEntryHint', 'soulUpdatedDate', 'memoryUpdatedDate', 'profileLogsFold', 'profileWorldbookFold']) {
+    assert.ok(html.includes(`id="${id}"`));
+  }
+  assert.ok(!html.includes('请谨慎访问'));
+  assert.ok(html.includes('id="saveSettingsRow"') && html.includes('id="saveSettingsBtn"'));
+});
+
+await check('小窝添加区随空状态、角色和换库切换，普通刷新保留手动展开', async () => {
+  const { renderWidgets } = await import('../js/ui-widgets.js');
+  const previous = { document: globalThis.document, state: runtime.state, epoch: runtime.libraryEpoch, registry: runtime.iframeRegistry };
+  const addButton = {};
+  let focusCount = 0;
+  const panel = {
+    dataset: {}, open: false,
+    contains: el => el === addButton,
+    querySelector: () => ({ focus: () => { focusCount++; } })
+  };
+  const list = fakeEl(), count = fakeEl();
+  globalThis.document = {
+    ...previous.document,
+    activeElement: addButton,
+    getElementById: id => ({ boardCreatePanel: panel, widgetList: list, widgetCount: count })[id] || fakeEl(),
+    createElement: () => {
+      const el = fakeEl();
+      el.attributes = {};
+      el.setAttribute = (key, value) => { el.attributes[key] = value; };
+      el.querySelector = () => fakeEl();
+      return el;
+    }
+  };
+  runtime.state = defaultState();
+  runtime.libraryEpoch = 50;
+  runtime.iframeRegistry = new Map();
+  const state = runtime.state;
+  state.widgets = [];
+  state.widgetStates = {};
+  try {
+    renderWidgets();
+    assert.equal(panel.open, true, '空小窝展开添加入口');
+    assert.equal(count.textContent, '');
+    const widget = { id: 'layout-widget', title: '已有组件', html: '<p>保留原组件</p>', height: 200 };
+    state.widgets.push(widget);
+    state.widgetStates[widget.id] = { checked: 3 };
+    renderWidgets();
+    assert.equal(panel.open, false, '添加首个组件后收拢添加区');
+    assert.equal(focusCount, 1, '收起时将焦点移回添加入口');
+    assert.equal(count.textContent, '1');
+    const frame = runtime.iframeRegistry.get(widget.id);
+    assert.equal(frame.attributes.sandbox, 'allow-scripts');
+    assert.ok(frame.srcdoc.includes("connect-src 'none'"));
+    assert.ok(frame.srcdoc.includes(widget.html));
+    panel.open = true;
+    globalThis.document.activeElement = null;
+    renderWidgets();
+    assert.equal(panel.open, true, '同角色普通刷新不收起用户展开的面板');
+    assert.deepEqual(state.widgetStates[widget.id], { checked: 3 });
+    state.activeCharId = 'another-character';
+    renderWidgets();
+    assert.equal(panel.open, false, '切换到有组件的角色默认收起');
+    panel.open = true;
+    runtime.libraryEpoch++;
+    renderWidgets();
+    assert.equal(panel.open, false, '恢复其他库后重新计算展开状态');
+    state.widgets = [];
+    renderWidgets();
+    assert.equal(panel.open, true, '删除所有组件后重新展开');
+    assert.equal(runtime.iframeRegistry.size, 0);
+  } finally {
+    globalThis.document = previous.document;
+    runtime.state = previous.state;
+    runtime.libraryEpoch = previous.epoch;
+    runtime.iframeRegistry = previous.registry;
+  }
+});
+
 console.log(`\n========== test-v152 结果：${passed} 通过 ==========`);
 if (process.exitCode) process.exit(process.exitCode);

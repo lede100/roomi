@@ -128,9 +128,13 @@ export function initSettingsUI() {
     const appBadge = $('accAppearanceBadge');
     if (appBadge) {
       const tName = THEME_LABELS[runtime.state.settings.theme] || '暖纸张';
+      appBadge.textContent = tName;
+    }
+    const interactionBadge = $('accInteractionBadge');
+    if (interactionBadge) {
       const lockOn = $('cfgPrivacyLock')?.checked;
-      appBadge.textContent = lockOn ? `${tName} · 隐私锁开` : tName;
-      appBadge.classList.toggle('on', Boolean(lockOn));
+      interactionBadge.textContent = lockOn ? '隐私锁已开启' : '提醒 · 隐私锁';
+      interactionBadge.classList.toggle('on', Boolean(lockOn));
     }
 
     // 高级生图设置：统计非默认项（按当前渠道隔离，隐藏的 OpenAI 字段不计入魔搭）

@@ -140,17 +140,31 @@ async function closeCompanionHome(p) {
   }
 }
 
+async function openCompanionHome(p) {
+  if (await p.locator('#companionHomeModal.show').count()) return;
+  // 头像双击会拍一拍；关闭后快速重开也必须越过 340ms 判定窗口。
+  await p.waitForTimeout(360);
+  await p.locator('#avatarText').click();
+  await p.locator('#companionHomeModal.show').waitFor();
+}
+
 async function openCompanionMenu(p) {
   await closeCompanionHome(p);
-  await p.locator('#companionSwitcherBtn').click();
+  if (!(await p.locator('#charQuickMenu.show').count())) await p.locator('#companionSwitcherBtn').click();
   await p.locator('#charQuickMenu.show').waitFor();
 }
 
 async function openNewCharacter(p) {
-  await closeCompanionHome(p);
-  await p.locator('#newCharacterBtn').click();
+  await openCompanionMenu(p);
+  const create = p.locator('#charQuickMenu #newCharacterBtn');
+  assert(await create.isVisible() && (await create.textContent()).trim() === '+ 新建角色', '快捷菜单动态提供 + 新建角色');
+  await create.click();
   await p.locator('#characterCreateModal.show').waitFor();
-  assert(!(await p.locator('#charQuickMenu.show').count()), '顶栏新建直接打开创建视图，不依赖快捷菜单');
+  assert(!(await p.locator('#charQuickMenu.show').count()), '菜单新建打开创建视图并收起快捷菜单');
+}
+
+async function expandDetails(p, id) {
+  if (!(await p.locator(`#${id}`).evaluate(el => el.open))) await p.locator(`#${id} > summary`).click();
 }
 
 try {
@@ -169,28 +183,33 @@ try {
       'chatModePicker', 'keyGuideBanner', 'keyGuideGoBtn', 'keyGuideCloseBtn', 'keyHelpLink', 'lightboxRedrawBtn']
       .filter(id => document.getElementById(id)),
     retained: ['searchChatBtn', 'archiveModal', 'resetModelCompatBtn', 'companionSwitcherBtn', 'charQuickMenu',
-      'newCharacterBtn', 'storyToggleBtn', 'modeBadge', 'keyHelpBox', 'lightboxPromptGoBtn'].every(id => document.getElementById(id)),
-    arrow: (() => {
+      'profileCharacterList', 'profileNewCharacterBtn', 'storyToggleBtn', 'modeBadge', 'keyHelpBox', 'lightboxPromptGoBtn'].every(id => document.getElementById(id)),
+    switcher: (() => {
       const btn = document.getElementById('companionSwitcherBtn'), rect = btn.getBoundingClientRect();
       const name = document.getElementById('companionNameDisplay');
+      // 名字按钮视觉高 22px，::after 向外扩展真实点击热区。
+      const after = getComputedStyle(btn, '::after');
+      const extra = side => after.content !== 'none' && after.display !== 'none' ? Math.max(0, -parseFloat(after[side]) || 0) : 0;
       return { tag: btn.tagName, width: rect.width, height: rect.height,
-        besideName: btn.parentElement.matches('.companion-name-row') && btn.previousElementSibling === name,
-        containsProfileTarget: btn.contains(name) || btn.contains(document.getElementById('avatarText')) };
+        hitWidth: rect.width + extra('left') + extra('right'), hitHeight: rect.height + extra('top') + extra('bottom'),
+        containsName: btn.parentElement.matches('.companion-name-row') && btn.contains(name),
+        containsProfileTarget: btn.contains(document.getElementById('avatarText')),
+        controls: btn.getAttribute('aria-controls'), expanded: btn.getAttribute('aria-expanded') };
     })()
   }));
   assert(entryState.removed.length === 0, 'U1-U6 重复入口已移除', JSON.stringify(entryState.removed));
-  assert(entryState.retained, 'U1-U6 唯一入口仍保留');
-  assert(entryState.arrow.tag === 'BUTTON' && entryState.arrow.width >= 32 && entryState.arrow.height >= 36 && !entryState.arrow.containsProfileTarget,
-    'U3 下拉箭头是独立按钮且热区至少 32×36', JSON.stringify(entryState.arrow));
-  assert(entryState.arrow.besideName, '下拉箭头在 .companion-name-row 内紧邻角色名');
-  assert(await page.locator('.header #newCharacterBtn').isVisible()
-    && (await page.locator('#newCharacterBtn').textContent()).trim() === '+ 新建', '顶栏常显 + 新建');
+  assert(entryState.retained, 'U1-U6 保留入口与主页角色管理入口齐备');
+  assert(entryState.switcher.tag === 'BUTTON' && entryState.switcher.width > 0 && entryState.switcher.height > 0
+    && entryState.switcher.hitWidth >= 32 && entryState.switcher.hitHeight >= 36 && !entryState.switcher.containsProfileTarget,
+    'U3 名字切换按钮与头像入口分离且热区至少 32×36', JSON.stringify(entryState.switcher));
+  assert(entryState.switcher.containsName && entryState.switcher.controls === 'charQuickMenu' && entryState.switcher.expanded === 'false',
+    '角色名包含在菜单按钮内，初始快捷菜单收起');
+  assert((await page.locator('.header #newCharacterBtn').count()) === 0, '新建角色不再常驻顶栏');
   await openNewCharacter(page);
   assert(!(await page.locator('#companionHomeModal.show').count()), '冷启动新建无需先打开主页');
   await page.locator('#backToEditBtn').click();
   assert(!(await page.locator('#characterCreateModal.show').count()) && !(await page.locator('#companionHomeModal.show').count()), '新建关闭只返回原界面，不打开主页');
-  await page.locator('#avatarText').click();
-  await page.locator('#companionHomeModal.show').waitFor();
+  await openCompanionHome(page);
   assert(!(await page.locator('#charQuickMenu.show').count()), '头像仍只打开主页');
   await closeCompanionHome(page);
 
@@ -287,37 +306,52 @@ try {
     assert(subTabs.utilityInput, '进阶调优里有副模型输入框');
   }
 
-  // ---------- B3. Muse 伴侣主页五图标与文档入口 ----------
-  section('B3. Muse 伴侣主页五图标与文档入口');
-  const muse = await page.evaluate(async () => {
-    document.getElementById('closeSettingsBtn').click();
-    await new Promise(r => setTimeout(r, 350));
-    document.getElementById('companionNameDisplay').click();
-    await new Promise(r => setTimeout(r, 450));
+  // ---------- B3. Muse 伴侣主页三分区与文档入口 ----------
+  section('B3. Muse 伴侣主页三分区与文档入口');
+  await page.locator('#closeSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+  await openCompanionHome(page);
+  const muse = await page.evaluate(() => {
     const home = document.getElementById('companionHomeModal');
     const nav = [...document.querySelectorAll('#companionHomeNav [data-profile-tab]')];
     const tops = new Set(nav.map(b => Math.round(b.getBoundingClientRect().top)));
     return {
       shown: Boolean(home?.classList.contains('show')),
-      navCount: nav.length,
+      navKeys: nav.map(b => b.dataset.profileTab),
       sameRow: tops.size === 1,
       coreActive: Boolean(document.querySelector('[data-profile-pane="core"]')?.classList.contains('active')),
-      hasDocs: ['openSoulMdBtn', 'openMemoryMdBtn', 'profileLogsFold', 'profileWorldbookFold'].every(id => Boolean(document.getElementById(id)))
+      hasDocs: ['openSoulMdBtn', 'openMemoryMdBtn', 'soulUpdatedDate', 'memoryUpdatedDate', 'memoryPendingDot',
+        'profileLogsFold', 'profileWorldbookFold'].every(id => Boolean(document.querySelector('[data-profile-pane="core"]').contains(document.getElementById(id))))
     };
   });
   assert(muse.shown, '伴侣主页能打开');
-  assert(muse.navCount === 5, '伴侣主页是 5 图标导航', `实际 ${muse.navCount}`);
-  assert(muse.sameRow, '5 个图标在同一行');
-  assert(muse.coreActive, '默认落在核心档案（指纹）页');
-  assert(muse.hasDocs, 'SOUL.md / MEMORY.md / 近期日志 / 世界书入口齐备');
-  assert(!(await page.locator('#charQuickMenu.show').count()), 'U3 点名字仅进主页，不打开切换菜单');
-  const activityTab = page.locator('#companionHomeNav [data-profile-tab="activity"]');
-  assert((await activityTab.getAttribute('title')) === '动态', 'U3 activity 标题改为动态');
-  await openCompanionMenu(page);
-  assert(!(await page.locator('#companionHomeModal.show').count()), 'U3 关闭主页后点箭头仅打开快捷菜单');
+  assert(JSON.stringify(muse.navKeys) === JSON.stringify(['core', 'appearance', 'manage']), '伴侣主页只含人设与记忆、装扮与模型、动态与管理三分区', JSON.stringify(muse.navKeys));
+  assert(muse.sameRow, '三个导航入口在同一行');
+  assert(muse.coreActive, '默认落在人设与记忆页');
+  assert(muse.hasDocs, 'SOUL.md / MEMORY.md / 更新日期 / 待采纳标记 / 日志 / 世界书均保留在核心页');
+  assert(!(await page.locator('#charQuickMenu.show').count()), 'U3 点头像仅进主页，不打开切换菜单');
+  assert(await page.locator('#profileCharacterList [data-profile-character].active').isVisible()
+    && await page.locator('#profileNewCharacterBtn').isVisible(), '主页保留当前角色切换项与新建入口');
+  for (const key of muse.navKeys) {
+    await page.locator(`#companionHomeNav [data-profile-tab="${key}"]`).click();
+    assert(await page.locator(`[data-profile-pane="${key}"]`).isVisible()
+      && await page.locator(`#companionHomeNav [data-profile-tab="${key}"]`).getAttribute('aria-selected') === 'true'
+      && (await page.locator('#companionHomeModal [data-profile-pane]:visible').count()) === 1, `主页 ${key} 分区点击后独占显示并同步选中状态`);
+  }
+  assert((await page.locator('#companionHomeNav [data-profile-tab="manage"]').textContent()).includes('动态与管理')
+    && await page.locator('[data-profile-pane="manage"] #publishMomentNowBtn').isVisible()
+    && await page.locator('[data-profile-pane="manage"] #momentsList').isVisible(), '动态入口和列表归属动态与管理分区');
+  assert(await page.locator('[data-profile-pane="manage"] #profileMaintenanceFold > summary').isVisible()
+    && !(await page.locator('#deleteCharBtn').isVisible()), '维护操作默认折叠，与动态入口分开');
+  await closeCompanionHome(page);
+  await page.locator('#companionNameDisplay').click();
+  await page.locator('#charQuickMenu.show').waitFor();
+  assert(!(await page.locator('#companionHomeModal.show').count()), 'U3 点菜单按钮内的名字仅打开快捷菜单');
   assert(await page.locator('#charQuickMenu').getByRole('button', { name: '+ 建群', exact: true }).isVisible(), 'U3 快捷菜单含建群入口');
-  assert((await page.locator('#charQuickMenu .char-quick-item').filter({ hasText: /新建|管理伴侣角色/ }).count()) === 0,
-    '快捷菜单不再包含新建/管理角色入口');
+  assert(await page.locator('#charQuickMenu #newCharacterBtn').isVisible()
+    && (await page.locator('#charQuickMenu #newCharacterBtn').textContent()).trim() === '+ 新建角色', '快捷菜单保留新建角色入口');
+  assert((await page.locator('#charQuickMenu .char-quick-item').filter({ hasText: '管理伴侣角色' }).count()) === 0,
+    '快捷菜单不重复提供管理角色入口');
   assert(await page.locator('#charQuickMenu .char-quick-item.active').isVisible(), '快捷菜单保留当前角色切换项');
   await page.locator('#companionSwitcherBtn').click();
   await page.locator('#searchChatBtn').click();
@@ -330,8 +364,7 @@ try {
   await page.locator('#toggleArchiveCalBtn').click();
   assert(await page.locator('#archiveCalPanel').isVisible(), 'U1 搜索内可展开日历');
   await page.locator('#closeArchiveBtn').click();
-  await page.locator('#companionNameDisplay').click();
-  await page.locator('#companionHomeModal.show').waitFor();
+  await openCompanionHome(page);
 
   // ---------- B4. v1.5.2 昵称框防挤塌与滑块轨道 ----------
   section('B4. 昵称框宽度与滑块轨道');
@@ -394,30 +427,37 @@ try {
     '对话与生图端点不同不复用 Key，独立图片 Key 可编辑', JSON.stringify(imgToggle.openai2));
   }
 
-  // ---------- D. 看板统一创建区与「+ 自定义」 ----------
+  // ---------- D. 小窝添加面板与自定义需求 ----------
   // 先 reload：C 段在设置页里切过渠道，残留状态会污染布局判断
   section('D. 看板创建区与自定义跳转');
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(1500);
   await page.locator('.tab-btn[data-tab="1"]').click();
   const board = await page.evaluate(() => {
-    const create = document.querySelector('#boardScroll .board-create');
+    const create = document.querySelector('#boardScroll #boardCreatePanel.board-create');
     const list = document.getElementById('widgetList');
-    const fold = document.querySelector('.board-tpl-fold');
     return {
       prompts: [...document.querySelectorAll('#quickBar .chip[data-prompt]')].map(b => b.dataset.prompt),
       chatQuickCount: document.querySelectorAll('.pane-chat-inner #quickBar, .pane-chat-inner .chip[data-prompt]').length,
-      unified: Boolean(create && ['quickBar', 'askNewWidgetBtn', 'boardTplBar'].every(id => create.contains(document.getElementById(id)))
-        && create.contains(fold) && !create.contains(list)),
-      beforeList: Boolean(fold && list && (fold.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      unified: Boolean(create && ['quickBar', 'askNewWidgetBtn', 'boardTplBar'].every(id => create.contains(document.getElementById(id))) && !create.contains(list)),
+      beforeList: Boolean(create && list && (create.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      details: create?.tagName === 'DETAILS' && Boolean(create.querySelector(':scope > summary')),
+      open: create?.open,
+      widgetCount: list.querySelectorAll('.widget-card').length,
+      templateDetails: document.getElementById('boardTplBar').closest('details')?.id,
+      groups: ['quickBar', 'askNewWidgetBtn', 'boardTplBar'].map(id => document.getElementById(id).closest('section')?.getAttribute('aria-label')),
       settingsInBoard: document.querySelectorAll('#boardScroll #settingsModal, #boardScroll #openSettingsBtn, #boardScroll .set-pane').length
     };
   });
   assert(JSON.stringify(board.prompts) === JSON.stringify(QUICK_PROMPTS), '四个快捷项保留原 prompt');
   assert(board.chatQuickCount === 0 && board.unified && board.beforeList, '快捷项、自定义、模板同属看板创建区且位于组件列表之前', JSON.stringify(board));
+  assert(board.details && board.open === (board.widgetCount === 0), '小窝添加面板有 summary 入口：已有组件默认收起，空小窝默认展开', JSON.stringify(board));
+  assert(board.templateDetails === 'boardCreatePanel', '直接模板不再套第二层折叠');
+  assert(JSON.stringify(board.groups) === JSON.stringify(['让 AI 制作', '让 AI 制作', '直接添加模板']), 'AI 快捷需求与直接模板清楚分组', JSON.stringify(board.groups));
   assert(board.settingsInBoard === 0, '设置不混入看板组件');
-  for (const chip of await page.locator('#quickBar .chip[data-prompt]').all()) assert(await chip.isVisible(), '离线演示可见看板快捷项');
-  assert((await page.locator('#askNewWidgetBtn').textContent()).trim() === '+ 自定义', '自定义入口保留 ID 并更新文案');
+  await expandDetails(page, 'boardCreatePanel');
+  for (const chip of await page.locator('#quickBar .chip[data-prompt]').all()) assert(await chip.isVisible(), '展开添加面板后离线演示可见看板快捷项');
+  assert((await page.locator('#askNewWidgetBtn').textContent()).trim() === '自定义需求', 'AI 制作区保留自定义需求入口');
   await page.locator('#askNewWidgetBtn').click();
   await page.waitForTimeout(1000);
   const jump = await page.evaluate(() => {
@@ -455,16 +495,11 @@ try {
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(1500);
 
-  const widgetReady = await page.evaluate(async () => {
-    const homeTab = [...document.querySelectorAll('.tab-btn')].find(b => Number(b.dataset.tab) === 1);
-    homeTab?.click();
-    await new Promise(r => setTimeout(r, 600));
-    const tpl = document.querySelector('[data-board-tpl="saving"]');
-    if (!tpl) return false;
-    tpl.click();
-    await new Promise(r => setTimeout(r, 900));
-    return document.querySelectorAll('#widgetList iframe').length > 0;
-  });
+  await page.locator('.tab-btn[data-tab="1"]').click();
+  await expandDetails(page, 'boardCreatePanel');
+  await page.locator('#boardTplBar [data-board-tpl="saving"]').click();
+  await page.waitForTimeout(900);
+  const widgetReady = (await page.locator('#widgetList iframe').count()) > 0;
   assert(widgetReady, '看板组件已挂载');
 
   if (widgetReady) {
@@ -618,6 +653,7 @@ try {
     const chatRequests = () => requests.filter(r => r.url.endsWith('/chat/completions'));
     for (let i = 0; i < QUICK_PROMPTS.length; i++) {
       await p.locator('.tab-btn[data-tab="1"]').click();
+      await expandDetails(p, 'boardCreatePanel');
       const chip = p.locator('#boardScroll .board-create #quickBar .chip[data-prompt]').nth(i);
       assert(await chip.isVisible(), `已配置 Key 后第 ${i + 1} 个快捷项仍可见`);
       const before = chatRequests().length;
@@ -638,6 +674,7 @@ try {
       await p.evaluate(async flag => { (await import('/js/state.js')).runtime[flag] = true; }, flag);
       try {
         await p.locator('.tab-btn[data-tab="1"]').click();
+        await expandDetails(p, 'boardCreatePanel');
         await p.locator('#quickBar .chip[data-prompt]').first().click();
         await p.waitForTimeout(700);
         assert(chatRequests().length === requestCount
@@ -658,6 +695,7 @@ try {
     await p.locator('#charQuickMenu .char-quick-item').filter({ hasText: '快捷项小群' }).click();
     const privateCount = await p.evaluate(async () => (await import('/js/state.js')).runtime.state.messages.length);
     await p.locator('.tab-btn[data-tab="1"]').click();
+    await expandDetails(p, 'boardCreatePanel');
     chatReplies.push(() => '群聊收到。', () => '我也收到。');
     await p.locator('#quickBar .chip[data-prompt]').first().click();
     await p.waitForFunction(async ({ groupId, prompt }) => {
@@ -710,10 +748,7 @@ try {
 
   await settingsRegression('H. v2 SOUL.md AI 润色草稿保护', async ({ p, requests, chatReplies }) => {
     const openSoulEditor = async () => {
-      if (!(await p.locator('#companionHomeModal.show').count())) {
-        await p.evaluate(() => document.getElementById('companionNameDisplay').click());
-        await p.locator('#companionHomeModal.show').waitFor();
-      }
+      await openCompanionHome(p);
       await p.locator('#openSoulMdBtn').click();
       await p.locator('#markdownEditorModal.show').waitFor();
     };
@@ -806,9 +841,8 @@ try {
       const { runtime } = await import('/js/state.js');
       Object.assign(runtime.state.settings, { baseUrl: '', apiKey: '', model: '', utilityBaseUrl: '', utilityApiKey: '', utilityModel: '' });
       document.getElementById('closeSettingsBtn').click();
-      document.getElementById('companionNameDisplay').click();
     });
-    await p.locator('#companionHomeModal.show').waitFor();
+    await openCompanionHome(p);
     await p.locator('#openSoulMdBtn').click();
     await p.locator('#markdownEditorModal.show').waitFor();
     const savedText = await p.inputValue('#markdownEditorInput');
@@ -842,10 +876,7 @@ try {
 
   await settingsRegression('J. v2 伴侣头像上传代次与清除回收', async ({ p }) => {
     const openProfile = async () => {
-      if (!(await p.locator('#companionHomeModal.show').count())) {
-        await p.evaluate(() => document.getElementById('companionNameDisplay').click());
-        await p.locator('#companionHomeModal.show').waitFor();
-      }
+      await openCompanionHome(p);
     };
     await p.evaluate(() => document.getElementById('closeSettingsBtn').click());
     await openProfile();
@@ -893,7 +924,8 @@ try {
     assert(afterOld.ref === blue.ref && afterOld.mediaCount === blue.mediaCount, 'J 迟到旧上传不覆盖新头像且不遗留新增媒体', JSON.stringify(afterOld));
 
     // v2 清除头像立即生效（走确认弹层）；在途上传完成后必须回收新媒体
-    await p.locator('#companionHomeNav [data-profile-tab="maintenance"]').click();
+    await p.locator('#companionHomeNav [data-profile-tab="manage"]').click();
+    await expandDetails(p, 'profileMaintenanceFold');
     await upload('held-clear.png', 0);
     await p.locator('#avatarClearBadge').click();
     await p.locator('#appDialogBackdrop.show').waitFor();
@@ -1255,10 +1287,12 @@ try {
         return put.apply(this, args);
       };
     });
-    // v2 删除角色入口在伴侣主页「遗忘与维护」
-    await p.evaluate(() => document.getElementById('companionNameDisplay').click());
-    await p.locator('#companionHomeModal.show').waitFor();
-    await p.locator('#companionHomeNav [data-profile-tab="maintenance"]').click();
+    // 删除角色入口在主页「动态与管理」的维护折叠区。
+    await p.locator('#closeSettingsBtn').click();
+    await p.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+    await openCompanionHome(p);
+    await p.locator('#companionHomeNav [data-profile-tab="manage"]').click();
+    await expandDetails(p, 'profileMaintenanceFold');
     await p.locator('#deleteCharBtn').click();
     await p.locator('#appDialogBackdrop.show').waitFor();
     await p.locator('#appDialogConfirmBtn').click();

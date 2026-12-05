@@ -1648,7 +1648,9 @@ section('v1.3.2 编辑选字 + 菜单竖排与锚定');
   assert(/PHOTO_ECHO_RE = \/\\\[\\s/.test(read('js/tools.js')) && read('js/tools.js').includes('[\\s\\S]{4,1200}'),
     'R-01 方括号正则放宽到 1200 字并允许换行');
   assert(/echoRecovered/.test(read('js/tools.js')), 'R-01 恢复的改图带强意图标记');
-  assert(/board-tpl-fold/.test(htmlV142), 'R-11 模板 chip 默认折叠');
+  const creationPanel = htmlV142.match(/<details\b[^>]*id="boardCreatePanel"[\s\S]*?<\/details>/)?.[0] || '';
+  assert(creationPanel.includes('id="boardTplBar"') && creationPanel.includes('id="quickBar"') && !creationPanel.includes('board-tpl-fold'),
+    'R-11 模板与 AI 制作收在同一个添加折叠区，不再嵌套模板折叠');
   const management = htmlV142.match(/<section\b[^>]*data-profile-pane="manage"[\s\S]*?<\/section>/)?.[0] || '';
   const maintenance = management.match(/<details\b[^>]*id="profileMaintenanceFold"[\s\S]*?<\/details>/)?.[0] || '';
   assert(maintenance.includes('id="clearCurrentChatBtn"') && maintenance.includes('id="deleteCharBtn"'),

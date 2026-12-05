@@ -125,6 +125,7 @@ const fakeEl = () => {
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     appendChild() {}, insertBefore() {}, setAttribute() {}, addEventListener() {}, remove() {},
     closest() { return el; },
+    contains(node) { return node === el; },
     querySelectorAll: () => [],
     querySelector: () => subEl()
   };
