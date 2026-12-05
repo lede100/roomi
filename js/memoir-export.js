@@ -15,7 +15,7 @@ export async function buildMemoirHtml(charCard, { userName = '' } = {}) {
   const name = charCard?.name || '伴侣';
   const safeName = escapeHtml(name);
   const safeUser = escapeHtml(userName || '我');
-  const safePersona = escapeHtml(charCard?.persona || '').replace(/\n/g, '<br/>');
+  const safePersona = escapeHtml(charCard?.soulMd || charCard?.persona || '').replace(/\n/g, '<br/>');
   const milestones = Array.isArray(charCard?.milestones) ? charCard.milestones : [];
   const favorites = Array.isArray(charCard?.favorites) ? charCard.favorites : [];
   const allMsgs = (Array.isArray(charCard?.messages) ? charCard.messages : [])

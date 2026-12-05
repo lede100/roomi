@@ -123,6 +123,15 @@ const mainObserved = observePage(page);
 const pageErrors = mainObserved.pageErrors;
 const consoleErrors = mainObserved.consoleErrors;
 
+async function openCompanionMenu(p) {
+  if (await p.locator('#companionHomeModal.show').count()) {
+    await p.locator('#closeCompanionHomeBtn').click();
+    await p.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
+  }
+  await p.locator('#companionSwitcherBtn').click();
+  await p.locator('#charQuickMenu.show').waitFor();
+}
+
 try {
   // ---------- A. 冷启动 ----------
   section('A. 冷启动');
@@ -133,6 +142,23 @@ try {
   assert(consoleErrors.length === 0, '加载后无 console.error', consoleErrors[0]);
   assert(Boolean(await page.$('#appShell')), '#appShell 存在');
   assert(Boolean(await page.$('#chatScroll')), '#chatScroll 存在');
+  const entryState = await page.evaluate(() => ({
+    removed: ['profileSearchBtn', 'profileCalendarBtn', 'profileFavoritesBtn', 'openGalleryBtn', 'profileGalleryBtn',
+      'clearCompatCacheBtn', 'profileSwitchBtn', 'profileCharacterPicker', 'charBar', 'profileGroups', 'profileCreateGroupBtn',
+      'chatModePicker', 'keyGuideBanner', 'keyGuideGoBtn', 'keyGuideCloseBtn', 'keyHelpLink', 'lightboxRedrawBtn']
+      .filter(id => document.getElementById(id)),
+    retained: ['searchChatBtn', 'archiveModal', 'resetModelCompatBtn', 'companionSwitcherBtn', 'charQuickMenu',
+      'storyToggleBtn', 'modeBadge', 'keyHelpBox', 'lightboxPromptGoBtn'].every(id => document.getElementById(id)),
+    arrow: (() => {
+      const btn = document.getElementById('companionSwitcherBtn'), rect = btn.getBoundingClientRect();
+      return { tag: btn.tagName, width: rect.width, height: rect.height,
+        containsProfileTarget: btn.contains(document.getElementById('companionNameDisplay')) || btn.contains(document.getElementById('avatarText')) };
+    })()
+  }));
+  assert(entryState.removed.length === 0, 'U1-U6 重复入口已移除', JSON.stringify(entryState.removed));
+  assert(entryState.retained, 'U1-U6 唯一入口仍保留');
+  assert(entryState.arrow.tag === 'BUTTON' && entryState.arrow.width >= 32 && entryState.arrow.height >= 36 && !entryState.arrow.containsProfileTarget,
+    'U3 下拉箭头是独立按钮且热区至少 32×36', JSON.stringify(entryState.arrow));
 
   const headerBox = await page.$eval('.header', el => {
     const r = el.getBoundingClientRect();
@@ -250,6 +276,26 @@ try {
   assert(muse.sameRow, '5 个图标在同一行');
   assert(muse.coreActive, '默认落在核心档案（指纹）页');
   assert(muse.hasDocs, 'SOUL.md / MEMORY.md / 近期日志 / 世界书入口齐备');
+  assert(!(await page.locator('#charQuickMenu.show').count()), 'U3 点名字仅进主页，不打开切换菜单');
+  const activityTab = page.locator('#companionHomeNav [data-profile-tab="activity"]');
+  assert((await activityTab.getAttribute('title')) === '动态', 'U3 activity 标题改为动态');
+  await openCompanionMenu(page);
+  assert(!(await page.locator('#companionHomeModal.show').count()), 'U3 关闭主页后点箭头仅打开快捷菜单');
+  assert(await page.locator('#charQuickMenu').getByRole('button', { name: '+ 建群', exact: true }).isVisible(), 'U3 快捷菜单含建群入口');
+  assert(await page.locator('#charQuickMenu .char-quick-item').filter({ hasText: '新建 / 管理伴侣角色' }).isVisible(), 'U3 快捷菜单含新建/管理入口');
+  await page.locator('#companionSwitcherBtn').click();
+  await page.locator('#searchChatBtn').click();
+  await page.locator('#archiveModal.show').waitFor();
+  for (const tab of ['search', 'favorites', 'gallery']) {
+    await page.locator(`#archiveTabBar [data-arch-tab="${tab}"]`).click();
+    assert(await page.locator(`#archiveModal [data-arch-pane="${tab}"]`).isVisible(), `U1 放大镜统一访问 ${tab}`);
+  }
+  await page.locator('#archiveTabBar [data-arch-tab="search"]').click();
+  await page.locator('#toggleArchiveCalBtn').click();
+  assert(await page.locator('#archiveCalPanel').isVisible(), 'U1 搜索内可展开日历');
+  await page.locator('#closeArchiveBtn').click();
+  await page.locator('#companionNameDisplay').click();
+  await page.locator('#companionHomeModal.show').waitFor();
 
   // ---------- B4. v1.5.2 昵称框防挤塌与滑块轨道 ----------
   section('B4. 昵称框宽度与滑块轨道');
@@ -258,8 +304,10 @@ try {
     await new Promise(r => setTimeout(r, 250));
     const cfgNameW = Math.round(document.getElementById('cfgName')?.getBoundingClientRect().width || 0);
     document.getElementById('closeCompanionEditBtn')?.click();
-    document.getElementById('profileSwitchBtn')?.click();
-    document.querySelector('#charBar .char-pill.add')?.click();
+    document.getElementById('closeCompanionHomeBtn').click();
+    await new Promise(r => setTimeout(r, 300));
+    document.getElementById('companionSwitcherBtn').click();
+    [...document.querySelectorAll('#charQuickMenu .char-quick-item')].find(b => b.textContent.includes('新建 / 管理伴侣角色')).click();
     await new Promise(r => setTimeout(r, 250));
     const gbNameW = Math.round(document.getElementById('gbName')?.getBoundingClientRect().width || 0);
     document.getElementById('backToEditBtn')?.click();
@@ -613,10 +661,8 @@ try {
 
   await settingsRegression('H2. v2 新角色生成草稿指纹保护', async ({ p, chatReplies }) => {
     await p.evaluate(() => document.getElementById('closeSettingsBtn').click());
-    await p.evaluate(() => document.getElementById('companionNameDisplay').click());
-    await p.locator('#companionHomeModal.show').waitFor();
-    await p.locator('#profileSwitchBtn').click();
-    await p.locator('#charBar .char-pill.add').click();
+    await openCompanionMenu(p);
+    await p.locator('#charQuickMenu .char-quick-item').filter({ hasText: '新建 / 管理伴侣角色' }).click();
     await p.locator('#characterCreateModal.show').waitFor();
     const before = await p.evaluate(async () => {
       const { runtime } = await import('/js/state.js');
@@ -799,12 +845,13 @@ try {
       return { id: runtime.state.activeCharId };
     });
     await upload('held-owner.png', 0);
-    await p.locator('#profileSwitchBtn').click();
-    await p.locator('#charBar .char-pill', { hasText: '上传归属测试角色' }).click();
+    await openCompanionMenu(p);
+    await p.locator('#charQuickMenu .char-quick-item', { hasText: '上传归属测试角色' }).click();
     await p.waitForFunction(async id => {
       const { runtime } = await import('/js/state.js');
       return runtime.state.activeCharId !== id;
     }, owner.id);
+    await openProfile();
     await upload('held-other.png', 1);
     await finish('held-owner.png');
     assert(await p.evaluate(async ({ id }) => {
@@ -823,10 +870,8 @@ try {
 
   await settingsRegression('J2. v2 新建角色头像序号与失效媒体回收', async ({ p }) => {
     await p.evaluate(() => document.getElementById('closeSettingsBtn').click());
-    await p.evaluate(() => document.getElementById('companionNameDisplay').click());
-    await p.locator('#companionHomeModal.show').waitFor();
-    await p.locator('#profileSwitchBtn').click();
-    await p.locator('#charBar .char-pill.add').click();
+    await openCompanionMenu(p);
+    await p.locator('#charQuickMenu .char-quick-item').filter({ hasText: '新建 / 管理伴侣角色' }).click();
     await p.locator('#characterCreateModal.show').waitFor();
     const images = await p.evaluate(() => {
       window.gbAvatarReads = {};

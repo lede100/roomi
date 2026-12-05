@@ -17,7 +17,7 @@ import {
   buildDynamicContextNote,
   getTemperatureValue
 } from './prompt.js';
-import { extractLookupRequest, lookupLocalContent, removeLookupTags, stripToolTags } from './tools.js';
+import { extractLookupRequest, lookupLocalContent, removeLookupTags } from './tools.js';
 
 const MAX_SSE_BUFFER_CHARS = 2 * 1024 * 1024;
 const MAX_STREAM_TEXT_CHARS = 512 * 1024;
@@ -292,7 +292,9 @@ export async function callLiveLLM(promptOverride, onStreamProgress, isEvent = fa
               markModelFieldUnsupported('nonThinkingModels', model, baseUrl);
             }
           } else {
-            throw new Error(`HTTP ${res.status} ${errText2.slice(0, 160)}`);
+            const httpErr = new Error(`HTTP ${res.status} ${errText2.slice(0, 160)}`);
+            httpErr.status = res.status;
+            throw httpErr;
           }
         }
       } else if (retryBody.thinking) {
@@ -311,7 +313,9 @@ export async function callLiveLLM(promptOverride, onStreamProgress, isEvent = fa
               markModelFieldUnsupported('noReasoningModels', model, baseUrl);
             }
           } else {
-            throw new Error(`HTTP ${res.status} ${errText2.slice(0, 160)}`);
+            const httpErr = new Error(`HTTP ${res.status} ${errText2.slice(0, 160)}`);
+            httpErr.status = res.status;
+            throw httpErr;
           }
         }
       } else if (retryBody.reasoning_effort) {
@@ -320,7 +324,9 @@ export async function callLiveLLM(promptOverride, onStreamProgress, isEvent = fa
         if (res.ok) markModelFieldUnsupported('noReasoningModels', model, baseUrl);
       }
     } else {
-      throw new Error(`HTTP ${res.status} ${errText.slice(0, 160)}`);
+      const httpErr = new Error(`HTTP ${res.status} ${errText.slice(0, 160)}`);
+      httpErr.status = res.status;
+      throw httpErr;
     }
   }
 
@@ -462,7 +468,7 @@ export async function callLiveLLM(promptOverride, onStreamProgress, isEvent = fa
         parser.push(decoder.decode(value, { stream: true }));
       }
       fullText = parser.acc;
-      if (onStreamProgress) onStreamProgress(stripToolTags(fullText));
+      if (onStreamProgress) onStreamProgress(fullText);
       if (transportDone) break;
     }
   } catch (streamErr) {

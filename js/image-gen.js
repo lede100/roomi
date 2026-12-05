@@ -1797,8 +1797,10 @@ export function enqueueImageTask(task) {
       const targetChar = runtime.state.characters.find(c => c.id === task.charId);
       if (!targetChar) return;
       // v1.5.0 角色定妆参考图：本人出镜且非局部改图时，若配置了定妆底图且渠道支持参考图生成，自动挂载以保人脸一致
+      const charImageModel = String(targetChar.imageModel || '').trim();
       let canUseIdentityRef = !task.refImg && task.subject === 'self' && Boolean(targetChar.refImage)
-        && (provider === 'modelscope' || Boolean(getImageEditModel(false)));
+        && (provider === 'modelscope' || Boolean(getImageEditModel(false)))
+        && !(provider === 'modelscope' && charImageModel && charImageModel !== 'Qwen/Qwen-Image-2.1');
       if (canUseIdentityRef && isMediaRef(targetChar.refImage)) {
         const refData = await readMediaAsDataUrl(targetChar.refImage).catch(() => '');
         if (!refData) canUseIdentityRef = false;

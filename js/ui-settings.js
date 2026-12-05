@@ -117,12 +117,12 @@ export function initSettingsUI() {
   // ---- 折叠抽屉角标 ----
   function syncSettingsAccordionBadges() {
     const thinkMap = { auto: '默认思考', off: '关思考', low: '轻量思考', high: '深度思考' };
-    const ctxMap = { short: '省流', long: '长窗', ultra: '超长' };
+    const ctxMap = { short: '推荐', long: '长窗', ultra: '超长' };
     const tempMap = { calm: '0.65', balanced: '0.78', vivid: '0.88' };
 
     const tuningBadge = $('accModelTuningBadge');
     if (tuningBadge) {
-      tuningBadge.textContent = `${thinkMap[draft.thinkingMode] || '默认思考'} · ${ctxMap[draft.contextMode] || '省流'} · ${tempMap[draft.tempMode] || '0.78'}`;
+      tuningBadge.textContent = `${thinkMap[draft.thinkingMode] || '默认思考'} · ${ctxMap[draft.contextMode] || '推荐'} · ${tempMap[draft.tempMode] || '0.78'}`;
     }
 
     const appBadge = $('accAppearanceBadge');
@@ -239,13 +239,17 @@ export function initSettingsUI() {
     // 灌入全局排版与备份控件。角色文档不参与全局草稿保存。
     syncSettingsV1Controls();
     syncSettingsAccordionBadges();
-    const chosenTab = defaultTab || (String(runtime.state.settings.apiKey || '').trim() ? 'data' : 'model');
+    const chosenTab = defaultTab || (String(runtime.state.settings.apiKey || '').trim() && String(runtime.state.settings.model || '').trim() ? 'data' : 'model');
     switchSettingsTab(chosenTab);
     resetSettingsScroll();
     settingsModal.classList.add('show');
     ctx.fns.bumpCharEditEpoch?.();
     if (focusKey && chosenTab === 'model') {
-      setTimeout(() => model.els.cfgApiKey.focus(), 180);
+      setTimeout(() => {
+        const { cfgBaseUrl, cfgApiKey } = model.els;
+        const target = $('customUrlField')?.style.display === 'block' && !cfgBaseUrl.value.trim() ? cfgBaseUrl : cfgApiKey;
+        target.focus();
+      }, 180);
     }
   }
 
@@ -254,13 +258,6 @@ export function initSettingsUI() {
   };
   $('modeBadge').onclick = () => {
     openSettingsTo('model', !String(runtime.state.settings.apiKey || '').trim());
-  };
-  $('keyGuideGoBtn').onclick = () => {
-    openSettingsTo('model', true);
-  };
-  $('keyGuideCloseBtn').onclick = () => {
-    runtime.keyGuideDismissedSession = true;
-    $('keyGuideBanner').classList.remove('show');
   };
 
   // ---- v1.4.0 模型页三段胶囊（对话 / 拍照 / 语音） ----
@@ -410,10 +407,8 @@ export function initSettingsUI() {
 
   // ---- v1.4.0 Key 为空时才露出「获取 Key →」 ----
   function syncKeyHelpVisibility() {
-    const link = $('keyHelpLink');
     const box = $('keyHelpBox');
     const empty = !String($('cfgApiKey')?.value || '').trim();
-    if (link) link.style.display = empty ? 'inline-flex' : 'none';
     if (box) box.style.display = empty ? 'block' : 'none';
   }
   $('cfgApiKey')?.addEventListener('input', syncKeyHelpVisibility);
@@ -624,12 +619,11 @@ export function initSettingsUI() {
     setCompanionSubView: char.setCompanionSubView,
     switchCharacter: char.switchCharacter,
     renderCharacterBar: char.renderCharacterBar,
-    syncChatModePickerUI: char.syncChatModePickerUI,
     updateMemStats: char.updateMemStats,
     refreshMemoryView: char.refreshMemoryView,
     openCodeModal,
     setDraftAvatarImage: val => { draft.avatarImage = val; },
-    setDraftChatMode: val => { draft.chatMode = val; char.syncChatModePickerUI(); },
+    setDraftChatMode: val => { draft.chatMode = val; },
     setDraftPrivacyPin: val => { draft.privacyPin = val; data.syncPrivacyPinStatusUI(); }
   });
 

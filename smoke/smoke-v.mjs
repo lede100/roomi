@@ -80,7 +80,7 @@ const {
   buildSystemPrompt, stripThinkingTags, buildConversationHistory
 } = await import(modUrl('js/prompt.js'));
 const { parseAssistantOutput, stripToolTags, extractLookupRequest, lookupLocalContent, forgetByKeyword } = await import(modUrl('js/tools.js'));
-const { curateCharacter, acceptMemoryProposal, undoMemoryMerge } = await import(modUrl('js/curator.js'));
+const { curateCharacter, acceptMemoryProposal, undoMemoryMerge, getLastCuratedMsgId } = await import(modUrl('js/curator.js'));
 const { todayKey } = await import(modUrl('js/utils.js'));
 const {
   isImageGenReady, getImagePromptSection, findLastChatImageInfo,
@@ -942,7 +942,7 @@ section('设置页与 UI 静态断言');
   assert(ui.includes('imgPromptLang'), '保存 imgPromptLang');
   assert(ui.includes('soulMd'), '角色编辑接入 SOUL 文档');
   assert(ui.includes('renderImgEditModelSuggestions(cfgImgEditModel.value)'), '改图模型建议列表按输入关键词过滤');
-  assert(ui.includes('lastCuratedMsgId') && ui.includes('dailyLogs'), '清空聊天路径重置单水位与近期日志');
+  assert(ui.includes("setLastCuratedMsgId(char, '')") && ui.includes('dailyLogs'), '清空聊天路径重置当前分支水位与近期日志');
   const uiChat = readFileSync(join(ROOT, 'js/ui-chat.js'), 'utf8');
   assert(!uiChat.includes('maybeCollectVoiceSample') && !uiChat.includes('removeVoiceSamplesByText'), 'ui-chat 不再采集退役语感池');
   assert(uiChat.includes('fav'), '消息收藏能力仍保留');
@@ -1044,8 +1044,9 @@ section('Stage B1 v2 两 Tab 与独立主页 DOM 契约');
   const tabs = [...html.matchAll(/data-set-tab="([\w]+)"/g)].map(m => m[1]);
   assert(tabs.join(',') === 'model,data', '全局设置只有 model/data 两 Tab');
   for (const id of ['modelCfgDot', 'saveSettingsRow', 'saveSettingsBtn', 'cfgImgReuseChatKey', 'imgCustomSizeActiveHint',
-    'accImgAdvanced', 'accImgAdvancedBadge', 'clearCompatCacheBtn', 'chatModePicker', 'companionHomeModal',
+    'accImgAdvanced', 'accImgAdvancedBadge', 'resetModelCompatBtn', 'storyToggleBtn', 'companionHomeModal',
     'clearCurrentChatBtn', 'deleteCharBtn', 'exportCharBtn']) assert(html.includes('id="' + id + '"'), '保留入口 #' + id);
+  for (const id of ['clearCompatCacheBtn', 'chatModePicker']) assert(!html.includes('id="' + id + '"'), '重复入口已移除 #' + id);
   assert(!html.includes('id="charArchiveModal"') && !html.includes('id="boardSubTabs"') && !/class="[^"\n]*\bboard-hero\b/.test(html), '旧档案、看板白卡与二级 Tab 已退役');
   assert(!/<select\b/i.test(html), '全站无原生 select');
   const providerBlock = (html.match(/id="providerPicker"[\s\S]*?<\/div>/) || [''])[0];
@@ -1352,7 +1353,7 @@ section('v2 整理提案保护正在使用的长期记忆');
   try { await curateCharacter(char.id, { force: true }); } finally { globalThis.fetch = realFetch; }
   assert(requests === 1, '统一整理器单次请求');
   assert(char.memoryMd === prevMemory && char.memoryMdPending?.content === '偏好手冲，不加糖。', '后台仅产出提案，不覆写约定或偏好');
-  assert(char.dailyLogs[todayKey()]?.includes('今天聊手冲。') && char.lastCuratedMsgId === 'c19', '日志与单水位同时提交');
+  assert(char.dailyLogs[todayKey()]?.includes('今天聊手冲。') && getLastCuratedMsgId(char) === 'c19', '日志与当前分支水位同时提交');
   acceptMemoryProposal(char.id);
   assert(char.memoryMd === '偏好手冲，不加糖。' && char.memoryMdPrev === prevMemory, '采纳提案保留上次快照');
   undoMemoryMerge(char.id);
@@ -1789,10 +1790,10 @@ section('v1.3.2 编辑选字 + 菜单竖排与锚定');
   ), 'v1.5.1 全局清理独立 warnToast setTimeout，统一走 showWarn 单一定时器');
   const dataUi = read('js/ui-settings-data.js');
   const clearChat = dataUi.slice(dataUi.indexOf("$('clearCurrentChatBtn').onclick"), dataUi.indexOf("$('exportChatTxtBtn').onclick"));
-  assert(clearChat.includes('char.lastCuratedAt = 0') && clearChat.includes("char.lastCuratedMsgId = ''")
+  assert(clearChat.includes('char.lastCuratedAt = 0') && clearChat.includes("setLastCuratedMsgId(char, '')")
     && clearChat.includes('char.dailyLogs = {}') && clearChat.includes('setActiveMessages([])')
     && !/\b(?:memoryMd|memoryMdPrev|memoryMdPending)\s*=/.test(clearChat),
-    '清空聊天重置日志与单水位，绝不覆写长期记忆及提案');
+    '清空聊天重置日志与当前分支水位，绝不覆写长期记忆及提案');
   assert(read('js/backup.js').includes('copy?.settings?.refImage') && read('js/backup.js').includes('c?.refImage'),
     'v1.5.1 backup collectMediaRefsByPriority 收录定妆 refImage');
   const charUi = read('js/ui-settings-char.js');

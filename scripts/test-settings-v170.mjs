@@ -236,6 +236,15 @@ async function openSettings(page, tab = 'model', modelTab = 'chat') {
   if (tab === 'model') await page.locator(`#modelSubTabBar [data-model-tab="${modelTab}"]`).click();
 }
 
+async function openCompanionMenu(page) {
+  if (await page.locator('#companionHomeModal.show').count()) {
+    await page.locator('#closeCompanionHomeBtn').click();
+    await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
+  }
+  await page.locator('#companionSwitcherBtn').click();
+  await page.locator('#charQuickMenu.show').waitFor();
+}
+
 async function configureChat(page, base, key, model) {
   if (!(await page.locator('#cfgBaseUrl').isVisible())) await page.locator('#providerPicker [data-custom]').click();
   await page.locator('#cfgBaseUrl').fill(base);
@@ -273,6 +282,50 @@ async function waitTestDone(page) {
 async function waitImgDone(page) {
   await page.waitForFunction(() => !document.getElementById('fetchImgModelsBtn').disabled && !/正在查询/.test(document.getElementById('imgModelStatus').textContent));
 }
+
+await runCase('v2.0.3 provider defaults, initial tab and focusKey priority', {
+  scope: '真实设置入口与 focusKey 接口；受控配置覆盖空 URL、未知 URL、预设和历史槽，不发送模型请求'
+}, async page => {
+  const cases = [
+    { baseUrl: '', apiKey: '', model: '', tab: 'model', custom: true, focus: 'cfgBaseUrl' },
+    { baseUrl: '   ', apiKey: 'fixture-key', model: '', tab: 'model', custom: true, focus: 'cfgBaseUrl' },
+    { baseUrl: localA('/custom/v1'), apiKey: '', model: 'fixture-model', tab: 'model', custom: true, focus: 'cfgApiKey' },
+    { baseUrl: 'https://api.deepseek.com/v1', apiKey: 'fixture-key', model: '  ', tab: 'model', custom: false, focus: 'cfgApiKey' },
+    { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: 'fixture-key', model: 'fixture-model', tab: 'data', custom: false, focus: 'cfgApiKey' },
+    { baseUrl: localA('/custom/v1'), apiKey: 'fixture-key', model: 'fixture-model', tab: 'data', custom: true, focus: 'cfgApiKey' }
+  ];
+  for (const config of cases) {
+    await page.evaluate(({ baseUrl, apiKey, model }) => import('/js/state.js').then(({ runtime }) => {
+      Object.assign(runtime.state.settings, { baseUrl, apiKey, model, providerProfiles: {
+        openai: { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'legacy-model' },
+        custom: { baseUrl, apiKey, model }
+      } });
+    }), config);
+    await page.locator('#openSettingsBtn').click();
+    await page.locator('#settingsModal.show').waitFor();
+    assert.equal(await page.locator('#setTabBar [data-set-tab].active').getAttribute('data-set-tab'), config.tab,
+      '只有 Key/model 都非空才默认进入 data');
+    await page.locator('#closeSettingsBtn').click();
+    await page.evaluate(async () => (await import('/js/ui-bridge.js')).ui.openSettingsTo('model', true));
+    await page.waitForFunction(id => document.activeElement?.id === id, config.focus);
+    assert.equal(await page.locator('#customUrlField').isVisible(), config.custom);
+    assert.equal(await page.locator('#providerPicker [data-custom].active').count(), config.custom ? 1 : 0);
+    assert.equal(await page.locator('#providerPicker .preset-btn.active').count(), 1);
+    const order = await page.locator('#providerPicker .preset-btn').evaluateAll(buttons => buttons.map(b => b.textContent.trim()));
+    assert.deepEqual(order.slice(0, 3), ['自定义 / 中转', 'DeepSeek', '智谱 GLM']);
+    assert.ok(order.indexOf('OpenAI (旧)') >= 3, '历史渠道不能插到自定义入口前');
+    if (!config.custom) {
+      assert.equal(await page.locator('#providerPicker .preset-btn.active').getAttribute('data-url'), config.baseUrl);
+      if (config.model.trim()) {
+        await page.locator('#providerPicker [data-custom]').click();
+        assert.equal(await page.locator('#cfgBaseUrl').inputValue(), config.baseUrl);
+        assert.equal(await page.locator('#providerPicker [data-custom].active').count(), 1);
+        assert.equal(await page.locator('#customUrlField').isVisible(), true, '强制选自定义时，即使 URL 匹配预设也展开');
+      }
+    }
+    await page.locator('#closeSettingsBtn').click();
+  }
+});
 
 await runCase('SS-02 privacy lock: pure keyboard, inert, focus, repeat lifecycle', {
   fixtures: [capacitorFixture],
@@ -752,8 +805,13 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   await page.locator('#cfgCharModelBaseUrl').fill(localA('/switch-draft-should-not-commit/v1'));
   await page.locator('#cfgCharModelApiKey').fill('switch-draft-secret');
   await page.locator('#cfgCharModelName').fill('switch-draft-model');
-  await page.locator('#profileSwitchBtn').click();
-  await page.locator('#charBar .char-pill.add').click();
+  await page.locator('#closeCompanionHomeBtn').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.locator('#appDialogConfirmBtn').click();
+  await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
+  await openCompanionMenu(page);
+  await page.locator('#charQuickMenu .char-quick-item').filter({ hasText: '新建 / 管理伴侣角色' }).click();
+  await page.locator('#characterCreateModal.show').waitFor();
   await page.locator('#charTplPicker [data-char-tpl]').first().click();
   await page.waitForFunction(async oldId => {
     const { runtime } = await import('/js/state.js');
@@ -779,8 +837,11 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   assert.equal(afterSwitch.formModel, '');
 
   // 切回旧角色：表单应恢复为已保存值（空草稿），再显式保存才真正提交
-  await page.locator('#profileSwitchBtn').click();
-  await page.locator('#charBar .char-pill:not(.add):not(.active)').click();
+  await openCompanionMenu(page);
+  await page.locator('#charQuickMenu .char-quick-item:not(.active)').filter({ hasText: savedRole.name }).click();
+  await page.waitForFunction(async oldId => (await import('/js/state.js')).runtime.state.activeCharId === oldId, oldId);
+  await page.locator('#companionNameDisplay').click();
+  await page.locator('#companionHomeModal.show').waitFor();
   await page.locator('#companionHomeNav [data-profile-tab="appearance"]').click();
   if (!(await page.locator('#accCharAdvanced').evaluate(el => el.open))) await page.locator('#accCharAdvanced > summary').click();
   const backFields = await page.evaluate(() => ({

@@ -23,6 +23,8 @@ const tools = await import('../js/tools.js');
 const prompt = await import('../js/prompt.js');
 const curator = await import('../js/curator.js');
 const llm = await import('../js/llm.js');
+const { publishMomentForChar, commentOnMoment } = await import('../js/moments.js');
+const { buildMemoirHtml } = await import('../js/memoir-export.js');
 const { IMAGE_PROMPT_PLACEHOLDER } = await import('../js/image-gen.js');
 const key = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const message = (i, extra = {}) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', text: `本轮事实${i}`, createdAt: Date.now() - 60000 + i, ...extra });
@@ -146,9 +148,42 @@ await test('LOOKUP chat/log 作用域、未遗忘消息与30天窗口', () => {
   assert.deepEqual(tools.lookupLocalContent({ q: '茶会', type: 'chat' }, '不存在'), []);
 });
 
-await test('forget 全分支闭环、原文快照隔离与显式撤销、revision/epoch/锚点/保存', async () => {
+await test('P0-1 动态发布/评论优先 SOUL 并兼容 persona，近期聊天排除 forgotten', async () => {
+  for (const soulMd of ['SOUL哨兵' + '灵'.repeat(400) + '截断哨兵', '']) {
+    const char = seed(0), requests = [];
+    Object.assign(char, { soulMd, persona: '旧persona哨兵' });
+    char.messages.push(message(1, { text: '保留的近期聊天' }), message(2, { text: '遗忘聊天哨兵', forgotten: true }));
+    globalThis.fetch = async (_url, opts) => { requests.push(JSON.parse(opts.body)); return reply('今天散步看到了晚霞'); };
+    const published = await publishMomentForChar(char.id, { force: true });
+    assert.equal(published.ok, true);
+    const commented = await commentOnMoment(published.item.id, '晚霞真好看');
+    assert.equal(commented.replied, true);
+    assert.equal(requests.length, 2);
+    const persona = soulMd || char.persona;
+    assert.ok(requests[0].messages.at(-1).content.includes(persona.slice(0, 400)));
+    assert.ok(requests[1].messages[0].content.includes(persona.slice(0, 350)));
+    assert.ok(requests[0].messages.at(-1).content.includes('保留的近期聊天'));
+    assert.ok(!JSON.stringify(requests).includes('遗忘聊天哨兵'));
+    assert.ok(!JSON.stringify(requests).includes('截断哨兵'));
+    if (soulMd) assert.ok(!JSON.stringify(requests).includes(char.persona));
+  }
+});
+
+await test('P0-1 回忆录 SOUL 优先、HTML 转义及旧 persona 回退', async () => {
+  const card = { name: '回忆录角色', soulMd: '<SOUL哨兵>\n第二行', persona: '旧persona哨兵', messages: [] };
+  const html = await buildMemoirHtml(card);
+  assert.ok(html.includes('&lt;SOUL哨兵&gt;<br/>第二行'));
+  assert.ok(!html.includes(card.persona));
+  for (const soulMd of ['', undefined]) {
+    const legacy = await buildMemoirHtml({ ...card, soulMd });
+    assert.ok(legacy.includes(card.persona));
+    assert.ok(!legacy.includes('SOUL哨兵'));
+  }
+});
+
+await test('P2-3 forget 全分支闭环、撤销快照过滤与安全撤销、revision/epoch/锚点/保存', async () => {
   const char = seed(0);
-  char.memoryMd = '桂花秘密\n保留咖啡'; char.memoryMdPrev = '以前的桂花秘密';
+  char.memoryMd = '桂花秘密\n保留咖啡'; char.memoryMdPrev = '以前的桂花秘密\n撤销保留乌龙';
   char.memoryMdPending = { content: '桂花秘密提案', createdAt: 1, diffHint: '' };
   char.messages.push(message(1, { text: '桂花秘密' }), message(2, { text: '咖啡保留' }));
   const alternate = [message(3, { text: '另一个分支桂花秘密' })];
@@ -160,7 +195,7 @@ await test('forget 全分支闭环、原文快照隔离与显式撤销、revisio
   const epoch = runtime.memoryResetEpoch || 0, rev = getMsgArrayRev(char.messages), altRev = getMsgArrayRev(alternate);
   prompt.buildSystemPrompt();
   assert.equal(tools.forgetByKeyword('桂花'), true);
-  assert.equal(char.memoryMd, '保留咖啡'); assert.equal(char.memoryMdPrev, '桂花秘密\n保留咖啡'); assert.equal(char.memoryMdPending, null);
+  assert.equal(char.memoryMd, '保留咖啡'); assert.equal(char.memoryMdPrev, '撤销保留乌龙'); assert.equal(char.memoryMdPending, null);
   assert.ok(char.messages[0].forgotten && alternate[0].forgotten); assert.ok(!char.messages[1].forgotten);
   assert.equal(other.messages[0].forgotten, undefined); assert.ok(other.memoryMd.includes('桂花'));
   assert.equal(getMsgArrayRev(char.messages), rev + 1); assert.equal(getMsgArrayRev(alternate), altRev + 1);
@@ -177,7 +212,12 @@ await test('forget 全分支闭环、原文快照隔离与显式撤销、revisio
   await curator.curateCharacter(char.id, { force: true });
   assert.ok(!JSON.stringify(request).includes('桂花'));
   assert.equal(curator.undoMemoryMerge(), true);
-  assert.equal(char.memoryMd, '桂花秘密\n保留咖啡');
+  assert.equal(char.memoryMd, '撤销保留乌龙');
+  assert.equal(char.memoryMdPrev, '保留咖啡');
+  assert.ok(!prompt.buildSystemPrompt().includes('桂花'));
+  assert.equal(curator.undoMemoryMerge(), true);
+  assert.equal(char.memoryMd, '保留咖啡');
+  assert.ok(!char.memoryMdPrev.includes('桂花'), '反复撤销也不能恢复已忘条目');
   assert.equal(char.messages[0].forgotten, true);
   const confirmation = tools.parseAssistantOutput('我不会再提桂花了。<ACT op="forget" q="桂花" />');
   assert.deepEqual(confirmation.forgottenQueries, ['桂花']);
@@ -248,6 +288,59 @@ await test('history forgotten过滤、阶梯18%锚点、附件与图片保留', 
   assert.ok(!serialized.includes('遗忘哨兵')); assert.ok(serialized.includes('附件哨兵')); assert.ok(serialized.includes('image_url'));
 });
 
+await test('P1-1 游标 helper 分支隔离、旧字段回退与显式空值', () => {
+  const char = seed(0), main = char.branches[0];
+  char.lastCuratedMsgId = 'legacy';
+  char.branches.push({ id: 'alternate', messages: [], lastCuratedMsgId: 'other' });
+  assert.equal(curator.getLastCuratedMsgId(char), 'legacy', '仅缺少分支字段时兼容顶层游标');
+  curator.setLastCuratedMsgId(char, 'main-only');
+  assert.equal(main.lastCuratedMsgId, 'main-only');
+  assert.equal(char.lastCuratedMsgId, 'legacy');
+  assert.equal(char.branches[1].lastCuratedMsgId, 'other');
+  curator.setLastCuratedMsgId(char, '');
+  assert.equal(main.lastCuratedMsgId, '');
+  assert.equal(curator.getLastCuratedMsgId(char), '', '空字符串不回退到旧顶层游标');
+  char.activeBranchId = 'alternate';
+  assert.equal(curator.getLastCuratedMsgId(char), 'other');
+  for (const legacy of [{ lastCuratedMsgId: 'old' }, { branches: [], lastCuratedMsgId: 'old' }]) {
+    assert.equal(curator.getLastCuratedMsgId(legacy), 'old');
+    curator.setLastCuratedMsgId(legacy, 'new');
+    assert.equal(legacy.lastCuratedMsgId, 'new');
+    curator.setLastCuratedMsgId(legacy, '');
+    assert.equal(curator.getLastCuratedMsgId(legacy), '');
+  }
+});
+
+await test('P1-1 实际整理按分支读写游标，切回不重跑且空游标不被顶层跳过', async () => {
+  const char = seed(20), main = char.branches[0], batches = [];
+  char.lastCuratedMsgId = 'm19';
+  main.lastCuratedMsgId = 'm3';
+  const alternate = { id: 'alternate', lastCuratedMsgId: 'm8', messages: char.messages.map(m => ({ ...m, text: '另一分支' + m.text })) };
+  char.branches.push(alternate);
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    batches.push(JSON.parse(body.messages.at(-1).content).messages.map(m => m.id));
+    return reply(proposal({ memoryPatch: '', dailyAppend: [] }));
+  };
+  const select = branch => { char.activeBranchId = branch.id; runtime.state.messages = char.messages = branch.messages; };
+  assert.equal((await curator.curateCharacter(char.id, { force: true })).lastCuratedMsgId, 'm19');
+  assert.deepEqual(batches[0], main.messages.slice(4).map(m => m.id));
+  assert.equal(main.lastCuratedMsgId, 'm19');
+  assert.equal(alternate.lastCuratedMsgId, 'm8');
+  select(alternate);
+  assert.ok(await curator.curateCharacter(char.id, { force: true }));
+  assert.deepEqual(batches[1], alternate.messages.slice(9).map(m => m.id));
+  assert.equal(alternate.lastCuratedMsgId, 'm19');
+  select(main);
+  assert.equal(await curator.curateCharacter(char.id, { force: true }), null);
+  assert.equal(batches.length, 2);
+  select(alternate); curator.setLastCuratedMsgId(char, '');
+  assert.ok(await curator.curateCharacter(char.id, { force: true }));
+  assert.deepEqual(batches[2], alternate.messages.map(m => m.id));
+  assert.equal(main.lastCuratedMsgId, 'm19');
+  assert.equal(char.lastCuratedMsgId, 'm19', '分支整理不覆写顶层旧字段');
+});
+
 await test('curator 副模型、16条门槛、pending隔离、采纳与撤销', async () => {
   const char = seed(15); let calls = 0, request;
   runtime.state.settings.utilityModel = 'utility-test';
@@ -257,7 +350,7 @@ await test('curator 副模型、16条门槛、pending隔离、采纳与撤销', 
   const before = prompt.buildSystemPrompt();
   const result = await curator.curateCharacter();
   assert.ok(result); assert.equal(calls, 1); assert.equal(request.model, 'utility-test');
-  assert.equal(char.lastCuratedMsgId, 'm15'); assert.equal(char.memoryMd, '喜欢桂花茶');
+  assert.equal(curator.getLastCuratedMsgId(char), 'm15'); assert.equal(char.lastCuratedMsgId, ''); assert.equal(char.memoryMd, '喜欢桂花茶');
   assert.ok(char.dailyLogs[key()].includes('看展')); assert.ok(char.memoryMdPending.content.includes('看展'));
   assert.equal(prompt.buildSystemPrompt(), before);
   const old = char.memoryMd; assert.equal(curator.acceptMemoryProposal(), true); assert.equal(char.memoryMdPrev, old);
@@ -273,7 +366,7 @@ await test('curator 非遗忘/非错误计数，force与失败水位、日志上
   let calls = 0, body;
   globalThis.fetch = async (_url, opts) => { calls++; body = opts.body; return reply('not-json'); };
   assert.equal(await curator.curateCharacter(), null); assert.equal(calls, 0);
-  assert.equal(await curator.curateCharacter('c1', { force: true }), null); assert.equal(char.lastCuratedMsgId, '');
+  assert.equal(await curator.curateCharacter('c1', { force: true }), null); assert.equal(curator.getLastCuratedMsgId(char), '');
   assert.ok(!body.includes('本轮事实0"')); assert.ok(!body.includes('本轮事实6"'));
   char.dailyLogs = { [key()]: '旧'.repeat(1100), [key(-29)]: '保留', [key(-30)]: '删除' };
   globalThis.fetch = async () => reply(proposal({ dailyAppend: ['新'.repeat(1300)], memoryPatch: '记'.repeat(2600) }));
@@ -303,14 +396,18 @@ for (const [name, mutate] of Object.entries({
   appendDuringFlight: char => char.messages.push(message(100)),
   forgottenDuringFlight: char => tools.forgetByKeyword('事实0', char.id),
   workspaceEdit: char => { char.memoryMd = '用户新写的记忆'; },
-  logEdit: char => { char.dailyLogs[key()] = '用户日志'; }
+  logEdit: char => { char.dailyLogs[key()] = '用户日志'; },
+  cursorEdit: char => { curator.setLastCuratedMsgId(char, 'm3'); }
 })) {
   await test(`curator竞态丢弃：${name}`, async () => {
     const char = seed(); let release;
     globalThis.fetch = () => new Promise(resolve => { release = resolve; });
     const pending = curator.curateCharacter('c1', { force: true });
     assert.equal(typeof release, 'function'); mutate(char); release(reply(proposal()));
-    assert.equal(await pending, null); assert.equal(char.lastCuratedMsgId, ''); assert.equal(char.lastCuratedAt, 0);
+    assert.equal(await pending, null);
+    assert.equal(curator.getLastCuratedMsgId(char), name === 'cursorEdit' ? 'm3' : '');
+    assert.equal(char.branches[0].lastCuratedMsgId || '', name === 'cursorEdit' ? 'm3' : '');
+    assert.equal(char.lastCuratedMsgId, ''); assert.equal(char.lastCuratedAt, 0);
     assert.equal(char.memoryMdPending, null);
   });
 }
@@ -320,7 +417,7 @@ await test('scheduleCuration 去抖、静默30秒与活跃聊天抑制', async (
   globalThis.fetch = async () => { calls++; return reply(proposal()); };
   const first = curator.scheduleCuration(0); const second = curator.scheduleCuration(0); assert.notEqual(first, second);
   await new Promise(resolve => setTimeout(resolve, 30)); assert.equal(calls, 1);
-  char.lastCuratedMsgId = ''; char.messages.at(-1).createdAt = Date.now();
+  curator.setLastCuratedMsgId(char, ''); char.messages.at(-1).createdAt = Date.now();
   curator.scheduleCuration(0); await new Promise(resolve => setTimeout(resolve, 10)); assert.equal(calls, 1);
   runtime.memoryResetEpoch = (runtime.memoryResetEpoch || 0) + 1;
   clearTimeout(curator.scheduleCuration(60000));
@@ -343,7 +440,10 @@ await test('LOOKUP 两段chat/log回读、首段清空、禁止第二次LOOKUP',
     assert.ok(out.includes('ACT')); assert.equal(runtime.state.affection, 24, '流式投影不能执行ACT');
     const context = JSON.stringify(requests[1]); assert.ok(context.includes('本地回读结果')); assert.ok(context.includes('禁止再次输出'));
     assert.ok(context.includes(type === 'chat' ? '未忘记的真实往事' : '今日日志真实记录'));
-    assert.ok(!context.includes('遗忘哨兵')); assert.ok(!progress.some(t => /<LOOKUP|<ACT/.test(t)));
+    assert.ok(!context.includes('遗忘哨兵'));
+    // 流回调传原文供 UI 检测工具状态；展示层再做纯投影，不能执行 ACT。
+    assert.ok(progress.some(t => t.includes('<ACT')));
+    assert.ok(!progress.some(t => /<LOOKUP|<ACT/.test(tools.stripToolTags(t))));
     assert.equal(requests[0].messages[0].content, requests[1].messages[0].content);
   }
 });

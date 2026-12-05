@@ -308,8 +308,8 @@ export function forgetByKeyword(query, charId = runtime.state.activeCharId) {
   const q = String(query || '').trim().toLowerCase();
   if (!char || !q) return false;
   const filterLines = text => String(text || '').split(/\r?\n/).filter(line => !line.toLowerCase().includes(q)).join('\n');
-  // 撤销快照不参与模型上下文；清除旧提案，防止冷启动自动恢复已遗忘内容。
-  char.memoryMdPrev = String(char.memoryMd || '');
+  // 同步过滤撤销快照并清除旧提案，防止恢复已遗忘内容。
+  char.memoryMdPrev = filterLines(char.memoryMdPrev);
   char.memoryMd = filterLines(char.memoryMd);
   char.memoryMdPending = null;
   char.memoryUpdatedAt = Date.now();

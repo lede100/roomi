@@ -16,6 +16,19 @@ function messagesFor(char) {
   return runtime.state.activeCharId === char.id ? runtime.state.messages : char.messages;
 }
 
+export function getLastCuratedMsgId(char) {
+  const branch = Array.isArray(char?.branches) ? char.branches.find(b => b?.id === char.activeBranchId) : null;
+  // 显式空串表示已清空，不回落旧游标。
+  return branch?.lastCuratedMsgId ?? char?.lastCuratedMsgId ?? '';
+}
+
+export function setLastCuratedMsgId(char, value) {
+  if (!char) return;
+  const branch = Array.isArray(char.branches) ? char.branches.find(b => b?.id === char.activeBranchId) : null;
+  if (branch) branch.lastCuratedMsgId = value;
+  else char.lastCuratedMsgId = value;
+}
+
 function curationText(m) {
   return [m?.text, m?.userImgCaption, m?.fileAttachment?.text]
     .filter(value => typeof value === 'string' && value.trim()).join('\n');
@@ -67,7 +80,8 @@ export async function curateCharacter(charId = runtime.state.activeCharId, { for
   const messages = char && messagesFor(char);
   if (!char || !Array.isArray(messages) || inFlight.has(char) || runtime.libraryMutationBusy) return null;
   if (!force && (runtime.isBusy || runtime.isDeliveringBubbles || remainingQuietTime(messages) > 0)) return null;
-  const cursor = char.lastCuratedMsgId ? messages.findIndex(m => m?.id === char.lastCuratedMsgId) + 1 : 0;
+  const lastCuratedMsgId = getLastCuratedMsgId(char);
+  const cursor = lastCuratedMsgId ? messages.findIndex(m => m?.id === lastCuratedMsgId) + 1 : 0;
   // IDs, never a second index/time cursor. A removed watermark/new branch starts
   // from its surviving timeline rather than permanently blocking future curation.
   const pending = messages.slice(cursor).filter(validMessage);
@@ -89,7 +103,7 @@ export async function curateCharacter(charId = runtime.state.activeCharId, { for
   const memory = String(char.memoryMd || ''), proposal = char.memoryMdPending;
   const proposalContent = proposal?.content;
   const logs = JSON.stringify(char.dailyLogs || {});
-  const watermark = char.lastCuratedMsgId;
+  const watermark = getLastCuratedMsgId(char);
   const unchanged = () => !runtime.libraryMutationBusy && runtime.state === state && getCharacter(charId) === char &&
     (runtime.libraryEpoch || 0) === libEpoch && (runtime.memoryResetEpoch || 0) === memEpoch &&
     char.activeBranchId === branchId && state.activeCharId === activeAtStart && char.messages === charMessages &&
@@ -99,7 +113,7 @@ export async function curateCharacter(charId = runtime.state.activeCharId, { for
     (char.branches || []).length === branches.length && branches.every((b, i) => char.branches[i] === b.ref &&
       b.ref.id === b.id && b.ref.messages === b.messages && getMsgArrayRev(b.messages) === b.rev) &&
     String(char.memoryMd || '') === memory && char.memoryMdPending === proposal && proposal?.content === proposalContent &&
-    JSON.stringify(char.dailyLogs || {}) === logs && char.lastCuratedMsgId === watermark;
+    JSON.stringify(char.dailyLogs || {}) === logs && getLastCuratedMsgId(char) === watermark;
   inFlight.add(char);
   try {
     const raw = await callUtilityLLM([
@@ -116,16 +130,20 @@ export async function curateCharacter(charId = runtime.state.activeCharId, { for
     char.dailyLogs = pruneDailyLogs(char.dailyLogs);
     if (dailyAppend.length) {
       const key = dateKey();
-      char.dailyLogs[key] = [char.dailyLogs[key] || '', ...dailyAppend].filter(Boolean).join('\n').slice(-1200);
+      let dailyLog = [char.dailyLogs[key] || '', ...dailyAppend].filter(Boolean).join('\n');
+      while (dailyLog.length > 1200 && dailyLog.includes('\n')) {
+        dailyLog = dailyLog.slice(dailyLog.indexOf('\n') + 1);
+      }
+      char.dailyLogs[key] = dailyLog.slice(0, 1200);
     }
     if (memoryPatch) {
       char.memoryMdPending = { content: memoryPatch, diffHint: data.diffHint.trim().slice(0, 300), createdAt: Date.now() };
     }
-    char.lastCuratedMsgId = batch[batch.length - 1].id;
+    setLastCuratedMsgId(char, batch[batch.length - 1].id);
     char.lastCuratedAt = Date.now();
     scheduleSave({ charId });
     if (pending.length - batch.length >= MIN_MESSAGES) armCuration(charId, QUIET_MS);
-    return { dailyAppend, memoryPatch, diffHint: data.diffHint, lastCuratedMsgId: char.lastCuratedMsgId };
+    return { dailyAppend, memoryPatch, diffHint: data.diffHint, lastCuratedMsgId: getLastCuratedMsgId(char) };
   } catch {
     return null;
   } finally {

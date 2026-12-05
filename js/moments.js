@@ -27,7 +27,7 @@ export async function publishMomentForChar(charId = runtime.state.activeCharId, 
   if (!baseUrl || !apiKey || !model) return { ok: false, reason: 'no_api' };
 
   const recentChats = (char.messages || [])
-    .filter(m => m && !m.isDemo && !m.isError && m.text)
+    .filter(m => m && !m.forgotten && !m.isDemo && !m.isError && m.text)
     .slice(-8)
     .map(m => `${m.role === 'user' ? '对方' : char.name}: ${String(m.text).slice(0, 90)}`)
     .join('\n');
@@ -40,7 +40,7 @@ export async function publishMomentForChar(charId = runtime.state.activeCharId, 
 2. 只输出动态正文，不要任何前缀或解释。
 
 【你的人设】
-${String(char.persona || '').slice(0, 400)}
+${String(char.soulMd || char.persona || '').slice(0, 400)}
 
 【最近聊天参考（可自然呼应，不要硬搬）】
 ${recentChats || '暂无'}`;
@@ -131,7 +131,7 @@ export async function commentOnMoment(momentId, commentText) {
       temperature: 0.78,
       timeoutMs: 30000,
       messages: [
-        { role: 'system', content: `你是「${char.name}」。人设：${String(char.persona || '').slice(0, 350)}。请用一句话（10~55字）自然回复对方在你动态下的评论，不要加引号或前缀。` },
+        { role: 'system', content: `你是「${char.name}」。人设：${String(char.soulMd || char.persona || '').slice(0, 350)}。请用一句话（10~55字）自然回复对方在你动态下的评论，不要加引号或前缀。` },
         { role: 'user', content: `你刚发的动态：「${item.text}」\n${userName} 评论说：「${clean}」\n请直接写出你的回复：` }
       ]
     });

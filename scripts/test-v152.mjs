@@ -212,6 +212,7 @@ const stateMod = await import('../js/state.js');
 const storageMod = await import('../js/storage.js');
 const llmMod = await import('../js/llm-client.js');
 const v1Mod = await import('../js/ui-v1.js');
+const { getLastCuratedMsgId } = await import('../js/curator.js');
 const mediaMod = await import('../js/media-store.js');
 const backupMod = await import('../js/backup.js');
 const imgGenMod = await import('../js/image-gen.js');
@@ -388,6 +389,66 @@ async function check(name, fn) {
   });
   runtime.isBusy = false;
 }
+
+await check('v2.0.3 P1-1 分叉继承之前/等于游标，之后夹到分叉点，无游标保持空', () => {
+  for (const [cursor, legacy, expected] of [
+    ['m1', 'm4', 'm1'], ['m2', 'm4', 'm2'], ['m4', 'm1', 'm2'],
+    ['', 'm4', ''], [undefined, 'm1', 'm1'], [undefined, '', '']
+  ]) {
+    runtime.state = defaultState();
+    const char = runtime.state.characters[0];
+    const messages = Array.from({ length: 5 }, (_, i) => ({ id: `m${i}`, role: 'user', text: `分叉消息${i}` }));
+    const main = { id: 'main', messages, ...(cursor === undefined ? {} : { lastCuratedMsgId: cursor }) };
+    Object.assign(char, { branches: [main], activeBranchId: 'main', messages, lastCuratedMsgId: legacy });
+    runtime.state.messages = messages;
+    runtime.isBusy = false;
+    forkBranchAtMessage('m2');
+    const fork = char.branches.find(b => b.id === char.activeBranchId);
+    assert.notEqual(fork.id, 'main');
+    assert.equal(fork.lastCuratedMsgId, expected, `cursor=${cursor}, legacy=${legacy}`);
+    assert.equal(main.lastCuratedMsgId, cursor, '原分支游标不变');
+    assert.equal(char.lastCuratedMsgId, legacy, '分叉不写顶层旧游标');
+    assert.deepEqual(fork.messages.map(m => m.id), ['m0', 'm1', 'm2']);
+    assert.equal(main.messages.length, 5);
+    assert.equal(runtime.state.messages, fork.messages);
+  }
+});
+
+await check('v2.0.3 P0-5 真实角色卡导入保留旧 coreMemory，SOUL/MEMORY 使用规范化结果', async () => {
+  const { initSettingsChar } = await import('../js/ui-settings-char.js');
+  const { normalizeImportedCardData } = await import('../js/utils.js');
+  const { buildDefaultSoulMd } = await import('../js/workspace.js');
+  const els = new Map();
+  const $ = id => { if (!els.has(id)) els.set(id, fakeEl()); return els.get(id); };
+  const previous = runtime.state;
+  runtime.state = defaultState();
+  initSettingsChar({ $, ui: {}, draft: {}, fns: {} });
+  const cards = [
+    { name: '旧版卡', persona: '旧人设', coreMemory: '  旧核心记忆必须保留\n喜欢雨天  ' },
+    { character: { name: '包装卡', persona: '旧人设不可覆盖SOUL', soulMd: '规范化SOUL哨兵', memoryMd: '  规范化记忆  ' } },
+    { data: { name: '空文档卡', persona: '应生成默认SOUL', soulMd: '', memoryMd: '', coreMemory: '显式空文档不回退' } },
+    { name: '长文档卡', persona: '备用人设', soulMd: '灵'.repeat(24010), memoryMd: '记'.repeat(2410) }
+  ];
+  try {
+    for (const parsed of cards) {
+      const norm = normalizeImportedCardData(parsed);
+      const before = runtime.state.characters.length;
+      const text = JSON.stringify(parsed);
+      const input = $('importCharInput');
+      input.files = [{ name: 'regression-card.json', type: 'application/json', size: Buffer.byteLength(text), text: async () => text }];
+      await input.onchange({ target: input });
+      assert.equal(runtime.state.characters.length, before + 1, '必须走完导入处理器，不能静默失败');
+      const imported = runtime.state.characters.at(-1);
+      assert.equal(imported.memoryMd, String(norm.memoryMd || '').slice(0, 2400));
+      assert.equal(imported.soulMd, norm.soulMd ? norm.soulMd.slice(0, 24000) : buildDefaultSoulMd(norm));
+      if (parsed.coreMemory) assert.ok(imported.memoryMd.includes('旧核心记忆必须保留'));
+      assert.equal(input.value, '');
+    }
+  } finally {
+    await stateMod.cancelPendingSavesAndWait();
+    runtime.state = previous;
+  }
+});
 
 // 6. v1.6.2 安全与迁移补丁实跑验证（ZIP 路径穿越拦截 + 存量脏年龄清洗）
 {
@@ -699,7 +760,7 @@ async function check(name, fn) {
     };
 
     const p225Res = await curateCharacter(charMem.id, { force: true });
-    const afterInvalid = { watermark: charMem.lastCuratedMsgId, pending: charMem.memoryMdPending };
+    const afterInvalid = { watermark: getLastCuratedMsgId(charMem), pending: charMem.memoryMdPending };
     mode = 'branch_switch';
     const b08Res = await curateCharacter(charMem.id, { force: true });
     mode = 'group_fun';
@@ -732,7 +793,8 @@ async function check(name, fn) {
       assert.equal(p225Res, null, 'P2-25 无效整理结果不得推进水位');
       assert.deepEqual(afterInvalid, { watermark: '', pending: null });
       assert.equal(b08Res, null, 'B08 切换分支使旧整理失效');
-      assert.equal(charMem.lastCuratedMsgId, '');
+      assert.equal(getLastCuratedMsgId(charMem), '');
+      assert.ok(charMem.branches.every(b => !b.lastCuratedMsgId));
       assert.equal(charMem.memoryMdPending, null);
       assert.equal(charMem.memoryMd, '原有记忆');
       assert.equal(brMsgsB.length, 14);

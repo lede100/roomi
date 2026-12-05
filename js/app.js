@@ -926,7 +926,7 @@ setTimeout(finishBoot, 9000);
       }
       const stickerDrawer = document.getElementById('stickerDrawer');
       if (stickerDrawer?.classList.contains('show')) {
-        stickerDrawer.classList.remove('show');
+        ui.closeStickerDrawer?.();
         return;
       }
       if (ui.isSelectMode?.()) {

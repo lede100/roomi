@@ -277,7 +277,7 @@ export function initSettingsModel(ctx) {
       btn.classList.toggle('active', isMatch);
     });
     const customBtn = document.querySelector('#providerPicker .preset-btn[data-custom]');
-    const showCustom = forceCustom || (Boolean(clean) && !matchedBtn);
+    const showCustom = forceCustom || !matchedBtn;
     if (customBtn) customBtn.classList.toggle('active', showCustom);
     customUrlField.style.display = showCustom ? 'block' : 'none';
   }
@@ -307,7 +307,6 @@ export function initSettingsModel(ctx) {
     const picker = $('providerPicker');
     if (!picker) return;
     picker.querySelectorAll('[data-legacy-slot]').forEach(el => el.remove());
-    const customBtn = picker.querySelector('[data-custom]');
     for (const slot of ['openai', 'siliconflow', 'openrouter']) {
       const p = draft.providerProfiles?.[slot];
       if (!p || (!p.apiKey && !p.model)) continue;
@@ -317,7 +316,7 @@ export function initSettingsModel(ctx) {
       btn.dataset.url = p.baseUrl || PRESET_PROVIDER_URLS[slot] || '';
       btn.dataset.legacySlot = slot;
       btn.textContent = LEGACY_PROVIDER_LABELS[slot] || slot;
-      picker.insertBefore(btn, customBtn || null);
+      picker.appendChild(btn);
     }
   }
 

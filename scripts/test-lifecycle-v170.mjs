@@ -185,17 +185,17 @@ try {
       const char = state.getActiveCharacter();
       const mk = (id, text, t) => ({ id, role: id.endsWith('u') ? 'user' : 'assistant', text, createdAt: t });
       state.setActiveMessages([mk('c1u', '第一条', 1), mk('c2a', '第二条', 2), mk('c3u', '第三条', 3)]);
-      char.lastCuratedMsgId = 'gone';
-      const { curateCharacter } = await import('./js/curator.js');
+      const { curateCharacter, getLastCuratedMsgId, setLastCuratedMsgId } = await import('./js/curator.js');
+      setLastCuratedMsgId(char, 'gone');
       const first = await curateCharacter(char.id, { force: true });
-      const firstWatermark = char.lastCuratedMsgId;
+      const firstWatermark = getLastCuratedMsgId(char);
       state.setActiveMessages([
         mk('c1u', '第一条', 1), mk('c2a', '第二条', 2), mk('c3u', '第三条', 3),
         mk('c4a', '第四条', 4), mk('c5u', '第五条', 5)
       ]);
-      char.lastCuratedMsgId = 'c2a';
+      setLastCuratedMsgId(char, 'c2a');
       const second = await curateCharacter(char.id, { force: true });
-      return { first: Boolean(first), second: Boolean(second), firstWatermark, secondWatermark: char.lastCuratedMsgId };
+      return { first: Boolean(first), second: Boolean(second), firstWatermark, secondWatermark: getLastCuratedMsgId(char) };
     });
     assert.deepEqual(batches[0], ['c1u', 'c2a', 'c3u']);
     assert.deepEqual(batches[1], ['c3u', 'c4a', 'c5u']);
@@ -203,6 +203,37 @@ try {
     assert.equal(result.second, true);
     assert.equal(result.firstWatermark, 'c3u');
     assert.equal(result.secondWatermark, 'c5u');
+  });
+
+  await section('v2.0.3 P1-1 清空当前分支不影响其他分支游标，空值不回退', async page => {
+    const before = await page.evaluate(() => {
+      const { runtime, state } = window.__v170, char = state.getActiveCharacter();
+      const main = { id: 'main', name: '主线', lastCuratedMsgId: 'main-end', messages: [{ id: 'main-end', role: 'user', text: '清空当前分支' }] };
+      const other = { id: 'other', name: '保留分支', lastCuratedMsgId: 'other-end', messages: [{ id: 'other-end', role: 'user', text: '不可清空' }] };
+      Object.assign(char, { branches: [main, other], activeBranchId: 'main', lastCuratedMsgId: 'legacy-top', memoryMd: '长期记忆不动' });
+      state.setActiveMessages(main.messages);
+      return { other: structuredClone(other), soulMd: char.soulMd };
+    });
+    await page.locator('#companionNameDisplay').click();
+    await page.locator('#companionHomeModal.show').waitFor();
+    await page.locator('#companionHomeNav [data-profile-tab="maintenance"]').click();
+    await page.locator('#clearCurrentChatBtn').click();
+    await page.locator('#appDialogBackdrop.show').waitFor();
+    await page.locator('#appDialogConfirmBtn').click();
+    await poll(page, () => window.__v170.runtime.state.messages.length === 0);
+    const after = await page.evaluate(async () => {
+      const { state } = window.__v170, char = state.getActiveCharacter();
+      const { getLastCuratedMsgId } = await import('./js/curator.js');
+      return { main: char.branches.find(b => b.id === 'main'), other: char.branches.find(b => b.id === 'other'),
+        cursor: getLastCuratedMsgId(char), legacy: char.lastCuratedMsgId, memoryMd: char.memoryMd, soulMd: char.soulMd };
+    });
+    assert.deepEqual(after.main.messages, []);
+    assert.equal(after.main.lastCuratedMsgId, '');
+    assert.equal(after.cursor, '');
+    assert.equal(after.legacy, 'legacy-top');
+    assert.deepEqual(after.other, before.other);
+    assert.equal(after.memoryMd, '长期记忆不动');
+    assert.equal(after.soulMd, before.soulMd);
   });
 
   await section('CHAT-F02/F03 候选游标与开场白语音失效', async page => {
@@ -571,11 +602,14 @@ try {
       const group = createGroupChat('Lifecycle Group', [original.id, second.id]);
       return group.id;
     });
-    // v2 群聊入口在伴侣主页「TA 的动态与小群」；顶栏名字点击按设计进入伴侣主页
+    // v2.0.3 群聊统一从独立下拉箭头进入；名字仍只打开主页。
     await page.locator('#companionNameDisplay').click();
     await page.locator('#companionHomeModal.show').waitFor();
-    await page.locator('#companionHomeNav [data-profile-tab="activity"]').click();
-    await page.locator('#profileGroups .muse-list-row').filter({ hasText: 'Lifecycle Group' }).click();
+    await page.locator('#closeCompanionHomeBtn').click();
+    await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
+    await page.locator('#companionSwitcherBtn').click();
+    await page.locator('#charQuickMenu.show').waitFor();
+    await page.locator('#charQuickMenu .char-quick-item').filter({ hasText: 'Lifecycle Group' }).click();
     await poll(page, id => window.__v170.runtime.state.activeGroupId === id, groupId);
     const groupCount = await page.evaluate(id => window.__v170.runtime.state.groups.find(g => g.id === id).messages.length, groupId);
     await page.locator('#exitGroupBtn').click();

@@ -164,13 +164,13 @@ export function initChatUI() {
   avatarText.addEventListener('click', e => {
     if (runtime.state.activeGroupId) return;
     e.stopPropagation();
+    charQuickMenu.classList.remove('show');
     clearTimeout(avatarOpenTimer);
     const now = Date.now();
     if (now - lastAvatarTapTime < 340) {
       e.stopPropagation();
       e.preventDefault();
       lastAvatarTapTime = 0;
-      charQuickMenu.classList.remove('show');
       avatarText.classList.remove('nudged');
       void avatarText.offsetWidth;
       avatarText.classList.add('nudged');
@@ -191,11 +191,15 @@ export function initChatUI() {
   companionNameDisplay.addEventListener('click', e => {
     if (runtime.state.activeGroupId) return;
     e.stopPropagation();
+    clearTimeout(avatarOpenTimer);
+    charQuickMenu.classList.remove('show');
     ui.openCompanionHome?.();
   });
 
   companionSwitcherBtn.onclick = e => {
     e.stopPropagation();
+    clearTimeout(avatarOpenTimer);
+    lastAvatarTapTime = 0;
     const willOpen = !charQuickMenu.classList.contains('show');
     if (willOpen) renderQuickCharMenu();
     charQuickMenu.classList.toggle('show', willOpen);
@@ -239,10 +243,6 @@ export function initChatUI() {
       modeBadge.classList.remove('live');
       modeBadge.classList.add('guide');
       modeBadge.title = '第一步：填入 API Key 解锁真 AI';
-    }
-    const guideBanner = document.getElementById('keyGuideBanner');
-    if (guideBanner) {
-      guideBanner.classList.toggle('show', !isLive && !runtime.keyGuideDismissedSession);
     }
     widgetCount.textContent = runtime.state.widgets.length ? String(runtime.state.widgets.length) : '';
     updateVisionBtnState();
@@ -323,7 +323,6 @@ export function initChatUI() {
     const promptPanel = document.getElementById('lightboxPromptPanel');
     const promptInput = document.getElementById('lightboxPromptInput');
     const promptBtn = document.getElementById('lightboxPromptBtn');
-    const redrawBtn = document.getElementById('lightboxRedrawBtn');
     const editImgBtn = document.getElementById('lightboxEditImgBtn');
     lightboxPanelMode = 'prompt';
     if (promptPanel) promptPanel.classList.remove('show');
@@ -331,7 +330,6 @@ export function initChatUI() {
     const hasPrompt = Boolean(item.imgPrompt);
     const imgReady = isImageGenReady();
     if (promptBtn) promptBtn.style.display = hasPrompt ? 'inline-flex' : 'none';
-    if (redrawBtn) redrawBtn.style.display = (hasPrompt && imgReady) ? 'inline-flex' : 'none';
     if (editImgBtn) editImgBtn.style.display = (Boolean(item.src) && imgReady) ? 'inline-flex' : 'none';
   }
 
@@ -2279,7 +2277,6 @@ export function initChatUI() {
   const lightboxPromptBtn = document.getElementById('lightboxPromptBtn');
   const lightboxCopyPromptBtn = document.getElementById('lightboxCopyPromptBtn');
   const lightboxPromptGoBtn = document.getElementById('lightboxPromptGoBtn');
-  const lightboxRedrawBtn = document.getElementById('lightboxRedrawBtn');
   const lightboxEditImgBtn = document.getElementById('lightboxEditImgBtn');
   if (lightboxPromptPanel) {
     lightboxPromptPanel.addEventListener('click', e => e.stopPropagation());
@@ -2423,12 +2420,6 @@ export function initChatUI() {
     lightboxPromptGoBtn.onclick = e => {
       e.stopPropagation();
       void triggerLightboxImageGen(lightboxPanelMode);
-    };
-  }
-  if (lightboxRedrawBtn) {
-    lightboxRedrawBtn.onclick = e => {
-      e.stopPropagation();
-      void triggerLightboxImageGen('prompt');
     };
   }
 
@@ -2773,7 +2764,6 @@ export function initChatUI() {
     flushActiveCharToList();
     scheduleSave();
     syncChatModeQuickBtn();
-    ui.syncChatModePickerUI?.();
     showWarn(nextStory ? '已开启小剧场模式（带神态动作描写）' : '已切回默认自然聊天', true, null, 1800);
   };
 
@@ -2953,8 +2943,6 @@ export function initChatUI() {
 
   const searchChatBtn = document.getElementById('searchChatBtn');
   if (searchChatBtn) searchChatBtn.onclick = () => openArchiveModal('search');
-  const openGalleryBtn = document.getElementById('openGalleryBtn');
-  if (openGalleryBtn) openGalleryBtn.onclick = () => openArchiveModal('gallery');
   const closeArchiveBtn = document.getElementById('closeArchiveBtn');
   if (closeArchiveBtn) closeArchiveBtn.onclick = () => archiveModal.classList.remove('show');
   if (archiveModal) {

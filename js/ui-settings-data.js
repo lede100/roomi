@@ -9,7 +9,6 @@ import {
   flushActiveCharToList,
   scheduleSave,
   showWarn,
-  clearModelCompatCache,
   cancelPendingSavesAndWait,
   commitStateSnapshotNow,
   removeStateStorageNow,
@@ -43,6 +42,7 @@ import {
 } from './media-store.js';
 import { resumePendingImageTasks, removePendingImageTask, hasMessageInOtherBranch } from './image-gen.js';
 import { syncActiveBranchMessages } from './ui-v1.js';
+import { setLastCuratedMsgId } from './curator.js';
 
 function validateImportedMessageList(list, label) {
   if (!Array.isArray(list)) throw new Error(`${label}不是有效的消息数组，已中止导入`);
@@ -214,7 +214,7 @@ export function initSettingsData(ctx) {
     runtime.memoryResetEpoch = (runtime.memoryResetEpoch || 0) + 1;
     setActiveMessages([]);
     char.dailyLogs = {};
-    char.lastCuratedMsgId = '';
+    setLastCuratedMsgId(char, '');
     char.lastCuratedAt = 0;
     syncActiveBranchMessages();
     flushActiveCharToList();
@@ -261,16 +261,6 @@ export function initSettingsData(ctx) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   };
-
-  // ---- 一键清理兼容缓存（与模型页重置缓存同源逻辑）----
-  const clearCompatCacheBtn = $('clearCompatCacheBtn');
-  if (clearCompatCacheBtn) {
-    clearCompatCacheBtn.onclick = () => {
-      clearModelCompatCache('', '', true);
-      scheduleSave({ store: 'meta' });
-      showWarn('已清理模型思考与识图兼容缓存，下一条消息会自动重新探测', true, null, 2600);
-    };
-  }
 
   // ---- 全量备份 / 恢复 / 重置 ----
   $('exportDataBtn').onclick = async () => {

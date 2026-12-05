@@ -16,6 +16,7 @@ import { getAllGroups, getActiveGroup, createGroupChat, deleteGroupChat, selectG
 import { ui, registerUI } from './ui-bridge.js';
 import { showConfirm, showPrompt } from './ui-dialog.js';
 import { getIconSvg, syncSegmentedControl } from './ui-icons.js';
+import { getLastCuratedMsgId } from './curator.js';
 import { openModelScopeMarket, fillTriggerWordsForSelection, getModelScopeSelectionMetadata, invalidateModelScopeTriggerFill } from './modelscope-market.js';
 
 function syncRangeTrackPct(el) {
@@ -257,11 +258,14 @@ export function forkBranchAtMessage(msgId) {
   if (idx < 0) return;
 
   const forkedMsgs = JSON.parse(JSON.stringify(curMsgs.slice(0, idx + 1)));
+  const lastCuratedMsgId = getLastCuratedMsgId(char);
+  const curatedIdx = lastCuratedMsgId ? curMsgs.findIndex(m => m?.id === lastCuratedMsgId) : -1;
   const branchNum = char.branches.length;
   const newBranch = {
     id: `br_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `平行分支 ${branchNum}`,
     messages: forkedMsgs,
+    lastCuratedMsgId: curatedIdx < 0 ? '' : curMsgs[Math.min(curatedIdx, idx)].id,
     createdAt: Date.now()
   };
   char.branches.push(newBranch);
@@ -427,7 +431,7 @@ function renderAmbientUI() {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = `ambient-chip${st.type === p.id ? ' active' : ''}`;
-    chip.innerHTML = `${getIconSvg(({off:'close',rain:'rain',forest:'leaf',cafe:'home',fire:'zap',ocean:'cloud',night:'moon',white:'headphones',brown:'headphones'})[p.id] || 'headphones')}<span>${escapeHtml(p.label)}</span>`;
+    chip.innerHTML = `${getIconSvg(({ off: 'close', rain: 'rain', fireplace: 'zap', breeze: 'leaf', pink: 'cloud' })[p.id] || 'headphones')}<span>${escapeHtml(p.label)}</span>`;
     chip.onclick = () => {
       hapticLight();
       if (p.id === 'off') {
@@ -938,11 +942,7 @@ export function syncSettingsV1Controls() {
     const charTriggerField = document.getElementById('charImageTriggerField');
     if (charTriggerField) charTriggerField.style.display = char.imageModel ? 'block' : 'none';
     const pickLoraBtn = document.getElementById('pickCharMsLoraBtn');
-    if (pickLoraBtn) {
-      const activeProvBtn = document.querySelector('#imgProviderPicker [data-img-provider].active');
-      const effProv = activeProvBtn?.dataset?.imgProvider || s.imgProvider || 'off';
-      pickLoraBtn.style.display = effProv === 'modelscope' ? 'inline-flex' : 'none';
-    }
+    if (pickLoraBtn) pickLoraBtn.style.display = s.imgProvider === 'modelscope' ? 'inline-flex' : 'none';
     // v1.4.0 角色专属音色（写回在保存流程里统一处理）
     setVal('cfgCharVoiceId', char.voiceId || '');
     const ov = char.modelOverride || {};
@@ -1125,7 +1125,7 @@ export function initV1Features(hooks = {}) {
   });
   document.getElementById('groupNextSpeakerBtn')?.addEventListener('click', async () => {
     const grp = getActiveGroup();
-    if (!grp || runtime.isBusy) return;
+    if (!grp || runtime.isBusy || runtime.storageDegraded || runtime.libraryMutationBusy) return;
     const speakers = selectGroupSpeakers(grp, '', 1);
     if (!speakers.length) return;
     const btn = document.getElementById('groupNextSpeakerBtn');
@@ -1152,7 +1152,7 @@ export function initV1Features(hooks = {}) {
         runtime.replyAbortRequested = false;
         void maybeRememberGroupFun(grp).catch(() => {});
       }
-      if (btn) btn.textContent = '让下一位接话';
+      if (btn) btn.innerHTML = `${getIconSvg('chevronRight')} 让下一位接话`;
     }
   });
 

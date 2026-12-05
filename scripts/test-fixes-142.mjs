@@ -36,7 +36,7 @@ globalThis.fetch = async () => ({
 
 const { runtime, normalizeState, defaultState } = await import('../js/state.js');
 const { parseAssistantOutput } = await import('../js/tools.js');
-const { curateCharacter } = await import('../js/curator.js');
+const { curateCharacter, getLastCuratedMsgId } = await import('../js/curator.js');
 const { mimeFromExt, extFromMime } = await import('../js/media-store.js');
 const { getIntimacyStage } = await import('../js/milestones.js');
 const { acceptMemoryProposal } = await import('../js/curator.js');
@@ -144,13 +144,13 @@ section('C. R-03 单水位在删前缀后不重放已消费消息');
       { status: 200, headers: { 'content-type': 'application/json' } });
   };
   await curateCharacter(char.id, { force: true });
-  check('统一水位记住最后消费的消息 ID', () => assert.equal(char.lastCuratedMsgId, 'm59'));
+  check('统一水位记住最后消费的消息 ID', () => assert.equal(getLastCuratedMsgId(char), 'm59'));
   st.messages = char.messages = char.messages.slice(50);
   await curateCharacter(char.id, { force: true });
   check('删除历史前缀不重复请求', () => assert.equal(calls, 1));
   char.messages.push({ id: 'new', role: 'user', text: '新增内容哨兵', createdAt: Date.now() });
   await curateCharacter(char.id, { force: true });
-  check('后续新增内容仍被整理', () => { assert.equal(calls, 2); assert.equal(char.lastCuratedMsgId, 'new'); });
+  check('后续新增内容仍被整理', () => { assert.equal(calls, 2); assert.equal(getLastCuratedMsgId(char), 'new'); });
   check('再次整理不带旧窗口', () => {
     const user = JSON.parse(lastPayload.messages.at(-1).content);
     assert.deepEqual(user.messages.map(m => m.id), ['new']);

@@ -302,19 +302,20 @@ export function initWidgetBoard() {
         enqueueWidgetEvent(eventText);
       }
     } else if (data.type === 'loom:error' && data.message) {
+      const message = String(data.message || '').slice(0, 160);
       const card = registeredIframe.closest?.('.widget-card') || null;
       const targetWidget = state.widgets.find(w => w.id === data.widgetId);
       if (card && targetWidget && !card.querySelector('.widget-err-bar')) {
         const bar = document.createElement('div');
         bar.className = 'widget-err-bar';
-        bar.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${getIconSvg('zap')} 运行出错：${escapeHtml(data.message)}</span><button type="button" class="widget-err-fix">让 TA 修好</button>`;
+        bar.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${getIconSvg('zap')} 运行出错：${escapeHtml(message)}</span><button type="button" class="widget-err-fix">让 TA 修好</button>`;
         bar.querySelector('.widget-err-fix').onclick = () => {
           if (runtime.isBusy) return;
           if (runtime.state.activeGroupId) {
             ui.switchCharacter?.(runtime.state.activeCharId);
           }
           ui.switchPage?.(0);
-          ui.handleSend?.(`小组件「${targetWidget.title}」运行报错了（${data.message}），请直接输出修复后的完整 <WIDGET title="${targetWidget.title}" replace="${targetWidget.title}"> 代码帮我修好。`);
+          ui.handleSend?.(`小组件「${targetWidget.title}」运行报错了（${message}），请直接输出修复后的完整 <WIDGET title="${targetWidget.title}" replace="${targetWidget.title}"> 代码帮我修好。`);
         };
         card.appendChild(bar);
       }

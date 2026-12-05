@@ -6,7 +6,7 @@ import { curateCharacter, acceptMemoryProposal, undoMemoryMerge } from './curato
 import { forgetByKeyword } from './tools.js';
 import { callUtilityLLM, getUtilityConfig } from './utility-llm.js';
 import { getWorldbookEntries, upsertWorldbookEntry, deleteWorldbookEntry } from './worldbook.js';
-import { renderMomentsView, renderGroupBar, renderBranchBar, renderGroupChatMessages, openGroupCreateModal } from './ui-v1.js';
+import { renderMomentsView } from './ui-v1.js';
 import { showConfirm } from './ui-dialog.js';
 import { getIconSvg, hydrateIcons, initSegmentedControls, syncSegmentedControl } from './ui-icons.js';
 
@@ -49,7 +49,7 @@ export function initProfileUI(ctx, character) {
       const active = b.dataset.profileTab === key; b.classList.toggle('active',active); b.setAttribute('aria-selected',String(active)); b.tabIndex = active ? 0 : -1;
     });
     home.querySelectorAll('[data-profile-pane]').forEach(p => { const active = p.dataset.profilePane === key; p.classList.toggle('active',active); p.hidden = !active; });
-    if (key === 'activity') { renderMomentsView(); renderGroups(); }
+    if (key === 'activity') renderMomentsView();
   }
   function open(page = 'core') {
     if (ui.isPrivacyLocked?.()) return false;
@@ -58,7 +58,6 @@ export function initProfileUI(ctx, character) {
       homeFocus = document.activeElement; homeCharId = c.id;
       runtime.profileSessionToken = (runtime.profileSessionToken || 0) + 1;
       character.loadFromState(); appearanceBaseline = appearanceFingerprint(); resetWorldbook();
-      $('profileCharacterPicker').hidden = true;
     }
     home.classList.add('show'); home.scrollTop = 0; setPage(typeof page === 'string' ? page : 'core'); refresh(); home.focus({preventScroll:true}); return true;
   }
@@ -82,7 +81,7 @@ export function initProfileUI(ctx, character) {
     $('soulUpdatedDate').textContent = formatShortDate(c.soulUpdatedAt) || '尚未编辑';
     $('memoryUpdatedDate').textContent = formatShortDate(c.memoryUpdatedAt) || '尚未编辑';
     $('memoryPendingDot').hidden = !c.memoryMdPending;
-    renderLogs(); renderWorldbook(); renderGroups();
+    renderLogs(); renderWorldbook();
   }
   function renderLogs() {
     const c = getActiveCharacter(); if (!c) return;
@@ -134,12 +133,6 @@ export function initProfileUI(ctx, character) {
     if(result){resetWorldbook();renderWorldbook();showWarn('世界书已保存',true);}
   };
   $('profileWbCancelBtn').onclick=resetWorldbook;
-  function renderGroups() {
-    const list=$('profileGroups');list.replaceChildren();const id=runtime.state.activeCharId;
-    const groups=(runtime.state.groups||[]).filter(g=>g?.memberIds?.includes(id));
-    for(const g of groups){const b=document.createElement('button');b.type='button';b.className='muse-list-row';b.innerHTML=`${getIconSvg('users')}<span>${escapeHtml(g.name)}</span>${getIconSvg('chevronRight')}`;b.onclick=async()=>{if(!canWrite())return;if(!await close())return;ui.cancelPendingSendBurst?.();flushActiveCharToList();runtime.state.activeGroupId=g.id;scheduleSave({store:'meta'});renderGroupBar();renderBranchBar();ui.renderHeader?.();renderGroupChatMessages();ui.switchPage?.(0);};list.append(b);}
-    if(!groups.length){const p=document.createElement('p');p.className='hint';p.textContent='TA 还没有加入小群。';list.append(p);}
-  }
   function documentValue(session=editor) {
     if(!session)return '';
     if(session.kind==='user')return String(session.state.settings.userMd||'');
@@ -236,15 +229,10 @@ export function initProfileUI(ctx, character) {
   $('companionHomeNav').onclick=e=>{const b=e.target.closest('[data-profile-tab]');if(b)setPage(b.dataset.profileTab);};
   $('companionHomeNav').onkeydown=e=>{if(!['ArrowLeft','ArrowRight'].includes(e.key))return;const buttons=[...$('companionHomeNav').querySelectorAll('button')],index=buttons.indexOf(document.activeElement);if(index<0)return;e.preventDefault();const b=buttons[(index+(e.key==='ArrowRight'?1:buttons.length-1))%buttons.length];b.click();b.focus();};
   $('closeCompanionHomeBtn').onclick=()=>close();$('closeMarkdownEditorBtn').onclick=()=>closeEditor();
-  $('profileSwitchBtn').onclick=()=>{$('profileCharacterPicker').hidden=!$('profileCharacterPicker').hidden;character.renderCharacterBar();};
   $('editCompanionBtn').onclick=()=>{character.loadBasicFields();$('companionEditModal').classList.add('show');$('cfgName').focus();};
   $('closeCompanionEditBtn').onclick=()=>{$('companionEditModal').classList.remove('show');};
   $('companionEditModal').onclick=e=>{if(e.target===e.currentTarget)e.currentTarget.classList.remove('show');};
   $('openSoulMdBtn').onclick=()=>edit('soul');$('openMemoryMdBtn').onclick=()=>edit('memory');$('openUserMdBtn').onclick=()=>edit('user');
-  const archive=tab=>{$('searchChatBtn').click();document.querySelector(`#archiveTabBar [data-arch-tab="${tab}"]`)?.click();};
-  $('profileSearchBtn').onclick=()=>archive('search');$('profileFavoritesBtn').onclick=()=>archive('favorites');
-  $('profileCalendarBtn').onclick=()=>{archive('search');if($('archiveCalPanel').style.display==='none')$('toggleArchiveCalBtn').click();};
-  $('profileGalleryBtn').onclick=()=>archive('gallery');$('profileCreateGroupBtn').onclick=()=>openGroupCreateModal();
   // Existing record/calendar jump handlers return to chat; close the workspace underneath, not the archive itself.
   ['archiveSearchList','favList','archiveCalGrid'].forEach(id=>$(id)?.addEventListener('click',()=>{if(!$('archiveModal').classList.contains('show'))void close({force:true});}));
   ctx.fns.profileAppearanceSaved=()=>{appearanceBaseline=appearanceFingerprint();};

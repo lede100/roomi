@@ -1,5 +1,5 @@
 // Character lifecycle and existing media controls. Documents live on the character, never in settings drafts.
-import { runtime, makeCharacterCard, getActiveCharacter, flushActiveCharToList, setActiveMessages, loadCharacterIntoRuntime, deleteCharacterById, normalizeAgeInput, scheduleSave, flushSaveNow, showWarn } from './state.js';
+import { runtime, makeCharacterCard, getActiveCharacter, flushActiveCharToList, setActiveMessages, loadCharacterIntoRuntime, deleteCharacterById, normalizeAgeInput, scheduleSave, flushSaveNow, showWarn, clearModelCompatCache, getEffectiveChatConfig } from './state.js';
 import { CHAR_TEMPLATES, cloneStarterWidget, buildNaturalStarter } from './presets.js';
 import { todayKey, compressImageFile, extractCharaFromPng, normalizeImportedCardData } from './utils.js';
 import { buildDefaultSoulMd } from './workspace.js';
@@ -30,16 +30,12 @@ export function initSettingsChar(ctx) {
     ui.refreshCompanionHome?.();
   }
   function refreshMemoryView() { updateMemStats(); }
-  function syncChatModePickerUI() {
-    document.querySelectorAll('#chatModePicker [data-chat-mode]').forEach(b => b.classList.toggle('active', b.dataset.chatMode === draft.chatMode));
-  }
   function syncGenderPickerUI(id, gender) {
     $(id)?.querySelectorAll('[data-gender]').forEach(b => b.classList.toggle('active', b.dataset.gender === gender));
   }
   for (const [id, key] of [['cfgGenderPicker', 'gender'], ['gbGenderPicker', 'gbGender']]) {
     $(id)?.querySelectorAll('[data-gender]').forEach(b => { b.onclick = () => { draft[key] = b.dataset.gender; syncGenderPickerUI(id, draft[key]); }; });
   }
-  $('chatModePicker')?.querySelectorAll('[data-chat-mode]').forEach(b => { b.onclick = () => { draft.chatMode = b.dataset.chatMode; syncChatModePickerUI(); }; });
   function syncWallpaperBtnsUI() {
     $('cfgWallpaperBtn').textContent = draft.wallpaper ? '更换壁纸' : '选择图片';
     $('cfgWallpaperClearBtn').style.display = draft.wallpaper ? 'inline-flex' : 'none';
@@ -57,7 +53,7 @@ export function initSettingsChar(ctx) {
     draft.gender = c.gender || ''; draft.chatMode = c.chatMode === 'story' ? 'story' : 'wechat';
     $('cfgName').value = c.name || ''; $('cfgAge').value = normalizeAgeInput(c.age);
     $('cfgGreeting').value = c.greetingPool?.[0] || c.messages?.find(m => m?.isStarter)?.text || '';
-    syncGenderPickerUI('cfgGenderPicker', draft.gender); syncChatModePickerUI();
+    syncGenderPickerUI('cfgGenderPicker', draft.gender);
   }
   function applyCardToEditorFields(c = getActiveCharacter()) {
     if (!c) return;
@@ -102,16 +98,7 @@ export function initSettingsChar(ctx) {
   $('backToEditBtn').onclick = () => setCompanionSubView('edit');
   $('characterCreateModal').addEventListener('click', e => { if (e.target === e.currentTarget) setCompanionSubView('edit'); });
   function renderCharacterBar() {
-    const bar = $('charBar'); bar.replaceChildren();
-    for (const c of runtime.state.characters || []) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = `char-pill${c.id === runtime.state.activeCharId ? ' active' : ''}`;
-      const av = document.createElement('span'); av.className = 'char-pill-dot'; ui.applyAvatarToEl?.(av, c.name, c.avatarImage, c.avatarColor);
-      const name = document.createElement('span'); name.textContent = c.name || '未命名'; b.append(av, name);
-      b.onclick = () => switchCharacter(c.id); bar.append(b);
-    }
-    const add = document.createElement('button'); add.type = 'button'; add.className = 'char-pill add'; add.textContent = '+ 新建 / 导入'; add.onclick = () => setCompanionSubView('create'); bar.append(add);
     $('deleteCharBtn').disabled = runtime.state.characters.length <= 1;
-    if (!$('profileCharacterPicker').hidden) requestAnimationFrame(() => bar.querySelector('.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
   }
 
   // Roll back only fields this transaction owns; SOUL/MEMORY/logs and concurrent curation are never restored from a stale snapshot.
@@ -143,10 +130,12 @@ export function initSettingsChar(ctx) {
   $('companionEditForm').onsubmit = async e => {
     e.preventDefault();
     const greeting = $('cfgGreeting').value.trim();
-    const patch = { name: $('cfgName').value.trim() || '伴侣', age: normalizeAgeInput($('cfgAge').value), gender: draft.gender, chatMode: draft.chatMode, greetingPool: [greeting, ...(getActiveCharacter()?.greetingPool || []).slice(1)], greetingIndex: 0 };
+    const patch = { name: $('cfgName').value.trim() || '伴侣', age: normalizeAgeInput($('cfgAge').value), gender: draft.gender, chatMode: draft.chatMode, greetingPool: [greeting, ...(getActiveCharacter()?.greetingPool || []).slice(1)].filter(Boolean), greetingIndex: 0 };
     if (await commitCharacterPatch(patch, $('saveCompanionBasicsBtn'))) $('companionEditModal').classList.remove('show');
   };
   $('saveCompanionAppearanceBtn').onclick = async () => {
+    const char = getActiveCharacter(), prevOverride = char?.modelOverride || {};
+    const prevConfig = getEffectiveChatConfig(char?.id);
     const model = $('cfgCharImageModel').value.trim().slice(0,120);
     const patch = {
       appearance: $('cfgAppearance').value.trim(), imageStyleAnchor: $('cfgCharImageStyle').value.trim(), imageModel: model,
@@ -154,7 +143,16 @@ export function initSettingsChar(ctx) {
       imageTriggerWord: model ? $('cfgCharImageTriggerWord').value.trim().slice(0,160) : '', voiceId: $('cfgCharVoiceId').value.trim().slice(0,40),
       modelOverride: { enabled: $('cfgCharModelOverride').checked, baseUrl: $('cfgCharModelBaseUrl').value.trim(), apiKey: $('cfgCharModelApiKey').value.trim(), model: $('cfgCharModelName').value.trim() }
     };
-    if (await commitCharacterPatch(patch, $('saveCompanionAppearanceBtn'), { autoReact: $('cfgAutoReact').checked })) { $('profileAppearanceStatus').textContent = '已保存'; ctx.fns.profileAppearanceSaved?.(); }
+    if (await commitCharacterPatch(patch, $('saveCompanionAppearanceBtn'), { autoReact: $('cfgAutoReact').checked })) {
+      const nextOverride = patch.modelOverride;
+      if (Boolean(prevOverride.enabled) !== nextOverride.enabled || (prevOverride.baseUrl || '') !== nextOverride.baseUrl || (prevOverride.model || '') !== nextOverride.model) {
+        // 同时清理开关切换前后的实际端点。
+        const nextConfig = getEffectiveChatConfig(char?.id);
+        for (const config of [prevOverride, nextOverride, prevConfig, nextConfig]) clearModelCompatCache(config.baseUrl, config.model);
+        scheduleSave({ store: 'meta' });
+      }
+      $('profileAppearanceStatus').textContent = '已保存'; ctx.fns.profileAppearanceSaved?.();
+    }
   };
 
   for (const [field, inputId, buttonId, clearId, size] of [
@@ -285,8 +283,8 @@ export function initSettingsChar(ctx) {
       const png=file.type==='image/png'||/\.png$/i.test(file.name); const parsed=png?await extractCharaFromPng(file):JSON.parse(await file.text());
       const avatar=png?(await compressImageFile(file,320,0.88)).dataUrl:'';const norm=normalizeImportedCardData(parsed,avatar);
       const raw=parsed?.data||parsed;const data={...norm,avatarImage:await portable(norm.avatarImage),refImage:await portable(norm.refImage),wallpaper:await portable(norm.wallpaper),widgets:[cloneStarterWidget()]};
-      data.soulMd=typeof raw.soulMd==='string'?raw.soulMd.slice(0,24000):buildDefaultSoulMd(norm);
-      data.memoryMd=typeof raw.memoryMd==='string'?raw.memoryMd.slice(0,2400):'';
+      data.soulMd=norm.soulMd?norm.soulMd.slice(0,24000):buildDefaultSoulMd(norm);
+      data.memoryMd=String(norm.memoryMd||'').slice(0,2400);
       data.imageBaseArch=String(raw.imageBaseArch||'').slice(0,80);data.voiceId=String(raw.voiceId||'').slice(0,40);
       data.emotionAvatars={};for(const k of ['happy','sad','shy','angry'])data.emotionAvatars[k]=await portable(raw.emotionAvatars?.[k]);
       if(state!==runtime.state || epoch!==(runtime.libraryEpoch||0)){for(const ref of created)await discardMedia(ref);return;}
@@ -294,5 +292,5 @@ export function initSettingsChar(ctx) {
       const book=raw.character_book||parsed.character_book;if(book)importSillyTavernCharacterBook(book,card.id);
     }catch(err){for(const ref of created)await discardMedia(ref);showWarn(`导入角色卡失败：${err.message}`);}finally{e.target.value='';}
   };
-  return {loadFromState,loadBasicFields,updateMemStats,refreshMemoryView,renderCharacterBar,switchCharacter,setCompanionSubView,syncChatModePickerUI,applyCardToEditorFields,resetTransientChatState,sanitizeFilePart,refreshAvatarEditPreview,syncWallpaperBtnsUI,bumpCharEditEpoch};
+  return {loadFromState,loadBasicFields,updateMemStats,refreshMemoryView,renderCharacterBar,switchCharacter,setCompanionSubView,applyCardToEditorFields,resetTransientChatState,sanitizeFilePart,refreshAvatarEditPreview,syncWallpaperBtnsUI,bumpCharEditEpoch};
 }

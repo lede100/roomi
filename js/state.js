@@ -379,7 +379,6 @@ export const runtime = {
   widgetRenderEpoch: 0,
   memoryResetEpoch: 0,
   libraryEpoch: 0,
-  keyGuideDismissedSession: false,
   personaShiftPending: false,
   iframeRegistry: new Map(),
   pendingEventQueue: [],

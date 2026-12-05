@@ -20,12 +20,11 @@
   <header class="header">
     <div class="header-top">
       <div class="companion-info">
-        <button type="button" class="companion-switcher" id="companionSwitcherBtn" title="点击切换伴侣">
-          <div class="avatar" id="avatarText">澈</div>
+        <div class="companion-switcher">
+          <button type="button" class="avatar" id="avatarText" title="打开伴侣主页">澈</button>
           <div class="companion-meta">
             <div class="companion-name-row">
-              <span class="companion-name" id="companionNameDisplay"></span>
-              <span class="char-caret">▾</span>
+              <button type="button" class="companion-name" id="companionNameDisplay" title="打开伴侣主页"></button>
             </div>
             <div class="companion-sub">
               <span class="heart-pill" id="affectionDisplay">♥ 68</span>
@@ -33,7 +32,8 @@
               <span id="moodDisplay">在线等你</span>
             </div>
           </div>
-        </button>
+        </div>
+        <button type="button" class="companion-menu-toggle" id="companionSwitcherBtn" title="切换伴侣与小群" aria-label="切换伴侣与小群" aria-controls="charQuickMenu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg></button>
         <button type="button" class="mode-badge guide" id="modeBadge" title="点击去填 API Key">去填 Key · 演示中</button>
       </div>
       <div style="display:flex;align-items:center;gap:0;">
@@ -97,16 +97,6 @@
         <div class="chat-bg-layer" id="chatBgLayer"></div>
         <div class="chat-bg-veil" id="chatBgVeil"></div>
         <div class="pane-chat-inner">
-        <div class="key-guide-banner" id="keyGuideBanner">
-          <div class="key-guide-main">
-            <span class="key-guide-step">第一步</span>
-            <span class="key-guide-text">填入 API Key 即可解锁真 AI 伴侣与造组件</span>
-          </div>
-          <div class="key-guide-actions">
-            <button type="button" class="key-guide-cta" id="keyGuideGoBtn">去填写 →</button>
-            <button type="button" class="key-guide-close" id="keyGuideCloseBtn" title="暂时收起">✕</button>
-          </div>
-        </div>
         <div class="branch-bar" id="branchBar" style="display:none;">
           <span class="branch-bar-label" id="branchBarLabel"><span data-icon="leaf"></span> 主线</span>
           <div style="display:flex;gap:6px;align-items:center;">
@@ -265,9 +255,9 @@
           <div class="field">
             <label>接口服务商</label>
             <div class="presets preset-scroll" id="providerPicker">
+              <button type="button" class="preset-btn" data-custom="1">自定义 / 中转</button>
               <button type="button" class="preset-btn" data-url="https://api.deepseek.com/v1">DeepSeek</button>
               <button type="button" class="preset-btn" data-url="https://open.bigmodel.cn/api/paas/v4">智谱 GLM</button>
-              <button type="button" class="preset-btn" data-custom="1">自定义 / 中转</button>
             </div>
           </div>
           <div class="field" id="customUrlField" style="display:none;">
@@ -277,7 +267,6 @@
           <div class="field">
             <div class="field-label-row">
               <label>API Key</label>
-              <button type="button" class="about-link key-get-link" id="keyHelpLink" data-ext-url="https://platform.deepseek.com/api_keys" style="font-size:10.5px;padding:2px 8px;display:none;">获取 Key →</button>
             </div>
             <input id="cfgApiKey" type="password" placeholder="sk-...（留空为离线演示）" />
             <details class="key-help" id="keyHelpBox">
@@ -634,10 +623,6 @@
             <div class="hint" style="margin:6px 0 0;">
               安卓端直存手机「文档 / Roomi」，卸载 App 不会删除；含 Key 备份强制要求设置口令加密（不设口令请取消勾选含 Key）。
             </div>
-            <div class="btn-row" style="margin-top:12px;">
-              <button type="button" class="btn-ghost" style="flex:1;" id="clearCompatCacheBtn">清理模型兼容缓存</button>
-            </div>
-            <div class="hint" style="margin:6px 0 0;">清空兼容缓存后，下一条消息会自动重新探测模型能力。</div>
           </div>
         </details>
 
@@ -666,11 +651,9 @@
     <header class="muse-identity">
       <div class="muse-avatar-wrap"><input type="file" id="charAvatarInput" accept="image/png,image/jpeg,image/webp" hidden /><button type="button" class="muse-avatar" id="avatarEditBtn" aria-label="更换伴侣头像"></button><span class="muse-avatar-pencil" data-icon="edit"></span></div>
       <h1 id="companionHomeName"></h1><p id="companionHomeStatus"></p>
-      <button type="button" class="muse-switch-link" id="profileSwitchBtn">切换伴侣 <span data-icon="users"></span></button>
     </header>
-    <div id="profileCharacterPicker" hidden><div class="char-bar" id="charBar"></div></div>
     <nav class="muse-nav" id="companionHomeNav" aria-label="伴侣档案导航" role="tablist">
-      <button type="button" data-profile-tab="activity" role="tab" aria-label="动态与小群" title="动态与小群"><span data-icon="list"></span></button>
+      <button type="button" data-profile-tab="activity" role="tab" aria-label="动态" title="动态"><span data-icon="list"></span></button>
       <button type="button" data-profile-tab="maintenance" role="tab" aria-label="遗忘与维护" title="遗忘与维护"><span data-icon="shield"></span></button>
       <button type="button" data-profile-tab="appearance" role="tab" aria-label="形象与覆写" title="形象与覆写"><span data-icon="screen"></span></button>
       <button type="button" data-profile-tab="time" role="tab" aria-label="时光与回忆" title="时光与回忆"><span data-icon="clock"></span></button>
@@ -782,17 +765,13 @@
               </div>
             </div>
           </details>
-      <div class="btn-row"><button type="button" class="btn-primary" id="saveCompanionAppearanceBtn">保存形象与覆写</button><button type="button" class="mini-btn" id="profileGalleryBtn">查看相册</button></div><p class="hint" id="profileAppearanceStatus" role="status"></p>
+      <div class="btn-row"><button type="button" class="btn-primary" id="saveCompanionAppearanceBtn">保存形象与覆写</button></div><p class="hint" id="profileAppearanceStatus" role="status"></p>
     </section>
     <section data-profile-pane="time" class="muse-page" role="tabpanel"><h2>时光与回忆</h2>
       <button type="button" class="muse-list-row" id="openMilestonesBtn"><span data-icon="clock"></span><span>关系阶段与时光轴</span><span data-icon="chevronRight"></span></button>
-      <button type="button" class="muse-list-row" id="profileSearchBtn"><span data-icon="search"></span><span>搜索聊天记录</span><span data-icon="chevronRight"></span></button>
-      <button type="button" class="muse-list-row" id="profileCalendarBtn"><span data-icon="calendar"></span><span>按日期回溯</span><span data-icon="chevronRight"></span></button>
-      <button type="button" class="muse-list-row" id="profileFavoritesBtn"><span data-icon="star"></span><span>收藏的话</span><span data-icon="chevronRight"></span></button>
-      <button type="button" class="muse-list-row" id="openGalleryBtn"><span data-icon="image"></span><span>我们的相册</span><span data-icon="chevronRight"></span></button>
       <button type="button" class="muse-list-row" id="exportMemoirBtn"><span data-icon="book"></span><span class="ag-label">导出电子回忆录</span><span data-icon="download"></span></button>
     </section>
-    <section data-profile-pane="activity" class="muse-page" role="tabpanel"><div class="field-label-row"><h2>TA 的动态</h2><button type="button" class="detect-btn" id="publishMomentNowBtn">发一条新动态</button></div><div id="momentsList" class="moments-list"></div><h2>一起的小群</h2><div id="profileGroups"></div><button type="button" class="muse-list-row" id="profileCreateGroupBtn"><span data-icon="plus"></span>创建小群</button></section>
+    <section data-profile-pane="activity" class="muse-page" role="tabpanel"><div class="field-label-row"><h2>TA 的动态</h2><button type="button" class="detect-btn" id="publishMomentNowBtn">发一条新动态</button></div><div id="momentsList" class="moments-list"></div></section>
     <section data-profile-pane="maintenance" class="muse-page" role="tabpanel"><h2>遗忘与维护</h2><p class="hint">遗忘会移除相关记忆和日志，并让命中的历史消息不再进入模型上下文。</p><label for="profileForgetQuery">想要放下的关键词</label><input id="profileForgetQuery" maxlength="120" placeholder="请输入明确的关键词" /><button type="button" class="muse-list-row danger" id="profileForgetBtn"><span data-icon="shield"></span>彻底遗忘</button><button type="button" class="muse-list-row danger" id="clearCurrentChatBtn"><span data-icon="trash"></span>清空当前聊天记录</button><button type="button" class="muse-list-row danger" id="deleteCharBtn"><span data-icon="trash"></span>删除当前角色</button><button type="button" class="muse-list-row" id="avatarClearBadge"><span data-icon="refresh"></span>还原默认头像</button></section>
   </div></div>
   <div class="modal-backdrop muse-overlay" id="characterCreateModal" role="dialog" aria-modal="true" aria-label="创建伴侣"><div class="modal-sheet">
@@ -881,7 +860,6 @@
     <div class="field"><label for="cfgName">昵称</label><input id="cfgName" maxlength="32" required /></div><div class="field"><label for="cfgAge">年龄</label><input id="cfgAge" inputmode="numeric" /></div>
     <div class="field"><label>性别</label><div class="presets" id="cfgGenderPicker"><button type="button" class="preset-btn" data-gender="女">女</button><button type="button" class="preset-btn" data-gender="男">男</button><button type="button" class="preset-btn" data-gender="">不限</button></div></div>
     <div class="field" id="cfgGreetingField"><label for="cfgGreeting">开场白</label><textarea id="cfgGreeting" rows="3" maxlength="2000"></textarea><p class="hint">已开聊后只更新角色开场白，不改写历史消息。</p></div>
-    <div class="field"><label>聊天形式</label><div class="presets" id="chatModePicker"><button type="button" class="preset-btn" data-chat-mode="wechat">微信日常</button><button type="button" class="preset-btn" data-chat-mode="story">小剧场</button></div></div>
     <button type="submit" class="btn-primary" id="saveCompanionBasicsBtn">保存</button>
   </form></div></div>
   <div class="muse-fullscreen muse-editor" id="markdownEditorModal" role="dialog" aria-modal="true" aria-labelledby="markdownEditorTitle" tabindex="-1"><div class="muse-editor-inner">
@@ -957,7 +935,6 @@
       <button type="button" class="lightbox-act-btn" id="lightboxSaveBtn"><span data-icon="download"></span> 保存原图</button>
       <button type="button" class="lightbox-act-btn" id="lightboxAvatarBtn"><span data-icon="idCard"></span> 设为 TA 头像</button>
       <button type="button" class="lightbox-act-btn" id="lightboxPromptBtn" style="display:none;"><span data-icon="edit"></span> 提示词</button>
-      <button type="button" class="lightbox-act-btn" id="lightboxRedrawBtn" style="display:none;" title="不带原图，按提示词全新生成">↻ 重新生成</button>
       <button type="button" class="lightbox-act-btn" id="lightboxEditImgBtn" style="display:none;" title="以这张图为参考进行局部修改，保留人物与构图"><span data-icon="image"></span> 基于原图改</button>
       <button type="button" class="lightbox-act-btn" id="lightboxJumpBtn" style="display:none;"><span data-icon="pin"></span> 定位对话</button>
       <button type="button" class="lightbox-act-btn danger" id="lightboxDeleteBtn" style="display:none;"><span data-icon="trash"></span> 删除这张</button>
