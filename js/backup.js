@@ -10,7 +10,7 @@ import {
   mimeFromExt
 } from './media-store.js';
 
-export const APP_VERSION = '2.0.5';
+export const APP_VERSION = '2.0.6';
 // 1 = 不含语音条；2 = 收录 voiceUrl；3 = 全媒体加密；4 = 加入 workspace Markdown 文档。
 export const BACKUP_FORMAT_VERSION = 4;
 const PBKDF2_ITERATIONS = 120000;
