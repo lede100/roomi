@@ -2,10 +2,16 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { webcrypto } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInThisContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const appPkg = require('../package.json');
-const fflate = require('../vendor/fflate.min.js');
+const fflateModule = { exports: {} };
+const fflateSource = readFileSync(new URL('../vendor/fflate.min.js', import.meta.url), 'utf8');
+// UMD 测试依赖保留 CommonJS 语义，不受项目 ESM 声明影响。
+runInThisContext(`(function(module, exports, require) {\n${fflateSource}\n})`, { filename: 'fflate.min.js' })(fflateModule, fflateModule.exports, require);
+const fflate = fflateModule.exports;
 const media = new Map([
   ['portrait.png', Buffer.from('portrait-bytes')],
   ['branch.mp3', Buffer.from('branch-audio-bytes')],
@@ -411,7 +417,7 @@ try {
     assert.throws(() => backup.unzipWithBudget(fflate.zipSync({ 'large.md': fflate.strToU8('x'.repeat(1024)) }), { maxEntryBytes: 128 }), /上限/);
   });
 
-  console.log(`\n${passed}/${passed} 测试通过（仅 Phase1 独立单测，未运行全套）。`);
+  console.log(`\n${passed}/${passed} 测试通过。本命令仅覆盖 workspace 数据层迁移、持久化与备份单测，不代表全套测试通过，也不覆盖 UI 或 Android 验证。`);
 } finally {
   Date.now = realNow;
 }

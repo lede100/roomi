@@ -143,19 +143,6 @@ export function initChatUI() {
       charQuickMenu.appendChild(btn);
     });
     appendGroupsToQuickMenu(charQuickMenu);
-    const div = document.createElement('div');
-    div.className = 'char-quick-divider';
-    charQuickMenu.appendChild(div);
-    const manageBtn = document.createElement('button');
-    manageBtn.type = 'button';
-    manageBtn.className = 'char-quick-item';
-    manageBtn.innerHTML = `<span style="color:var(--blue);font-weight:500;">+ 新建 / 管理伴侣角色</span>`;
-    manageBtn.onclick = () => {
-      charQuickMenu.classList.remove('show');
-      ui.openSettingsTo?.('companion', false);
-      ui.setCompanionSubView?.('create');
-    };
-    charQuickMenu.appendChild(manageBtn);
   }
 
   let lastAvatarTapTime = 0;
@@ -196,12 +183,26 @@ export function initChatUI() {
     ui.openCompanionHome?.();
   });
 
+  document.getElementById('newCharacterBtn').onclick = e => {
+    e.stopPropagation();
+    if (ui.isPrivacyLocked?.()) return;
+    clearTimeout(avatarOpenTimer);
+    lastAvatarTapTime = 0;
+    charQuickMenu.classList.remove('show');
+    ui.setCompanionSubView?.('create');
+  };
+
   companionSwitcherBtn.onclick = e => {
     e.stopPropagation();
     clearTimeout(avatarOpenTimer);
     lastAvatarTapTime = 0;
     const willOpen = !charQuickMenu.classList.contains('show');
-    if (willOpen) renderQuickCharMenu();
+    if (willOpen) {
+      renderQuickCharMenu();
+      const anchor = companionSwitcherBtn.closest('.companion-switcher').getBoundingClientRect();
+      const shell = document.getElementById('appShell').getBoundingClientRect();
+      charQuickMenu.style.top = `${anchor.bottom - shell.top + 8}px`;
+    }
     charQuickMenu.classList.toggle('show', willOpen);
     if (willOpen) requestAnimationFrame(() => charQuickMenu.querySelector('.char-quick-item.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
   };
@@ -231,8 +232,6 @@ export function initChatUI() {
     moodDisplay.textContent = sendingImg ? '正在传照片…' : (runtime.state.mood === '正在传照片…' ? '在线等你' : runtime.state.mood);
     const effCfg = getEffectiveChatConfig();
     const isLive = Boolean(effCfg.apiKey);
-    const quickBar = document.getElementById('quickBar');
-    if (quickBar) quickBar.style.display = isLive ? 'none' : 'flex';
     if (isLive) {
       modeBadge.textContent = effCfg.model || '已连线 · 未选模型';
       modeBadge.classList.add('live');
@@ -2977,7 +2976,10 @@ export function initChatUI() {
 
   document.getElementById('quickBar').addEventListener('click', e => {
     const chip = e.target.closest('.chip');
-    if (chip && chip.dataset.prompt && !runtime.isBusy) handleSend(chip.dataset.prompt);
+    if (chip && chip.dataset.prompt && !runtime.isBusy) {
+      ui.switchPage?.(0);
+      handleSend(chip.dataset.prompt);
+    }
   });
 
   runtime.onVisionCompatChange = updateVisionBtnState;

@@ -1397,9 +1397,9 @@ section('v1.3.1 真机问题回归（第 1–5 条 / issue #1–#6）');
 {
   const css = readLf('styles/main.css');
   const html = readLf('index.html');
-  // #1 ≤380px 隐藏徽标，元素本身保留
-  const narrow = (css.match(/@media \(max-width: 380px\) \{([\s\S]*?)\n\}/) || ['', ''])[1];
-  assert(/\.mode-badge\s*\{[^}]*display:\s*none/.test(narrow), '#1 ≤380px 下 .mode-badge 隐藏');
+  // 窄屏给角色切换与新建留出空间，徽标元素本身保留。
+  const narrow = (css.match(/@media \(max-width: 480px\) \{([\s\S]*?)\n\}/) || ['', ''])[1];
+  assert(/\.mode-badge\s*\{[^}]*display:\s*none/.test(narrow), '#1 ≤480px 下 .mode-badge 隐藏，保留顶栏角色操作空间');
   assert(!/\.mode-badge\s*\{[^}]*max-width:\s*72px/.test(css), '#1 旧的 72px 压缩规则已移除');
   assert(html.includes('id="modeBadge"'), '#1 #modeBadge 元素保留（JS 仍引用它）');
   // #2 键盘开合分流取高

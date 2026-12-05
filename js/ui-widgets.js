@@ -9,6 +9,7 @@ import { showConfirm } from './ui-dialog.js';
 const widgetEmitTimestamps = new Map();
 const iframeMetaMap = new WeakMap();
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+let widgetMenuListenersBound = false;
 
 function hashWidgetHtml(str) {
   let h = 2166136261;
@@ -27,7 +28,18 @@ function setWidgetFrameDocument(iframe, widget) {
   iframe.srcdoc = buildWidgetSrcdoc(widget, state.widgetStates, state.settings.theme || 'claude');
 }
 
+export function closeWidgetMenus(restoreFocus = false) {
+  const menus = [...document.querySelectorAll('.widget-actions[open]')];
+  const focusMenu = restoreFocus
+    ? menus.find(menu => menu.contains(document.activeElement)) || menus[0]
+    : null;
+  menus.forEach(menu => { menu.open = false; });
+  focusMenu?.querySelector('summary')?.focus({ preventScroll: true });
+  return menus.length > 0;
+}
+
 export function renderWidgets(forceReloadIds = null) {
+  closeWidgetMenus();
   const state = runtime.state;
   const widgetList = document.getElementById('widgetList');
   const widgetCount = document.getElementById('widgetCount');
@@ -82,12 +94,15 @@ export function renderWidgets(forceReloadIds = null) {
             <span class="widget-dot"></span>
             <span class="widget-title">${escapeHtml(w.title)}</span>
           </div>
-          <div class="widget-actions">
-            <button class="mini-btn" data-act="up" title="上移" style="display:${idx > 0 ? 'inline-block' : 'none'}">↑</button>
-            <button class="mini-btn" data-act="code" title="查看源码">&lt;/&gt;</button>
-            <button class="mini-btn" data-act="reload" title="刷新">↻</button>
-            <button class="mini-btn danger" data-act="del" title="移除">✕</button>
-          </div>
+          <details class="widget-actions">
+            <summary class="widget-more-btn" aria-label="组件操作">更多</summary>
+            <div class="widget-action-menu">
+              <button type="button" class="mini-btn" data-act="up" title="上移" style="display:${idx > 0 ? 'inline-block' : 'none'}">上移</button>
+              <button type="button" class="mini-btn" data-act="code" title="查看源码">查看源码</button>
+              <button type="button" class="mini-btn" data-act="reload" title="刷新组件">刷新组件</button>
+              <button type="button" class="mini-btn danger" data-act="del" title="移除组件">移除组件</button>
+            </div>
+          </details>
         </div>`;
 
       const iframe = document.createElement('iframe');
@@ -104,6 +119,7 @@ export function renderWidgets(forceReloadIds = null) {
       runtime.iframeRegistry.set(w.id, iframe);
 
       card.querySelector('[data-act="up"]').onclick = () => {
+        closeWidgetMenus();
         const st = runtime.state;
         const curIdx = st.widgets.findIndex(item => item.id === w.id);
         if (curIdx > 0) {
@@ -113,12 +129,17 @@ export function renderWidgets(forceReloadIds = null) {
           renderWidgets();
         }
       };
-      card.querySelector('[data-act="code"]').onclick = () => ui.openCodeModal?.(w);
+      card.querySelector('[data-act="code"]').onclick = () => {
+        closeWidgetMenus();
+        ui.openCodeModal?.(w);
+      };
       card.querySelector('[data-act="reload"]').onclick = () => {
+        closeWidgetMenus();
         card.querySelector('.widget-err-bar')?.remove();
         setWidgetFrameDocument(iframe, w);
       };
       card.querySelector('[data-act="del"]').onclick = async () => {
+        closeWidgetMenus();
         const st = runtime.state, charId = st.activeCharId;
         if (!await showConfirm({ title: '移除小组件', message: `移除「${w.title}」及其保存的数据？`, confirmText: '移除', danger: true })) return;
         if (runtime.state !== st || st.activeCharId !== charId || runtime.storageDegraded) return;
@@ -260,7 +281,26 @@ export function applyBoardOperations(boardOps) {
 }
 
 export function initWidgetBoard() {
-  registerUI({ renderWidgets, enqueueWidgetEvent, flushWidgetEvents, applyBoardOperations });
+  registerUI({ renderWidgets, closeWidgetMenus, enqueueWidgetEvent, flushWidgetEvents, applyBoardOperations });
+
+  if (!widgetMenuListenersBound) {
+    widgetMenuListenersBound = true;
+    document.addEventListener('click', e => {
+      const summary = e.target.closest?.('.widget-actions > .widget-more-btn');
+      if (summary) {
+        // 在原生展开前关闭旧菜单，避免异步 toggle 竞争。
+        if (!summary.parentElement.open) closeWidgetMenus();
+        return;
+      }
+      if (!e.target.closest?.('.widget-actions')) closeWidgetMenus();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && closeWidgetMenus(true)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
 
   window.addEventListener('message', e => {
     const data = e.data;

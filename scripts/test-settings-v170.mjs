@@ -239,6 +239,9 @@ async function openSettings(page, tab = 'model', modelTab = 'chat') {
 async function openCompanionMenu(page) {
   if (await page.locator('#companionHomeModal.show').count()) {
     await page.locator('#closeCompanionHomeBtn').click();
+    await page.waitForFunction(() => !document.getElementById('companionHomeModal').classList.contains('show')
+      || document.getElementById('appDialogBackdrop').classList.contains('show'));
+    if (await page.locator('#appDialogBackdrop.show').count()) await page.locator('#appDialogConfirmBtn').click();
     await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
   }
   await page.locator('#companionSwitcherBtn').click();
@@ -325,6 +328,166 @@ await runCase('v2.0.3 provider defaults, initial tab and focusKey priority', {
     }
     await page.locator('#closeSettingsBtn').click();
   }
+});
+
+await runCase('optional settings labels preserve defaults and chat submission', {
+  scope: '真实设置标签、引导文案、保存和重载；对话配置使用本地 HTTP fixture，不调用外部模型'
+}, async page => {
+  const optionalKeys = ['imgProvider', 'ttsProvider', 'thinkingMode', 'tempMode', 'contextMode',
+    'utilityBaseUrl', 'utilityApiKey', 'utilityModel', 'userMd', 'theme', 'fontSize'];
+  const readOptional = () => page.evaluate(async keys => {
+    const { runtime } = await import('/js/state.js');
+    return Object.fromEntries(keys.map(key => [key, runtime.state.settings[key]]));
+  }, optionalKeys);
+  const defaults = await readOptional();
+  await openSettings(page);
+  for (const selector of ['#modelSubTabBar [data-model-tab="img"]', '#modelSubTabBar [data-model-tab="tts"]', '#accModelTuning > summary']) {
+    const label = page.locator(`${selector} .optional-label`);
+    assert.equal(await label.count(), 1);
+    assert.equal((await label.textContent()).trim(), '可选');
+    assert(await label.isVisible());
+  }
+  const modelHint = page.locator('[data-model-pane="chat"] #modelSetupHint');
+  assert(await modelHint.isVisible());
+  const hint = await modelHint.textContent();
+  for (const pattern of [/地址|URL/i, /Key/i, /模型/, /必需|必填|需要|只需/, /离线/, /演示/, /无需|不用|不需要|不配置/]) assert.match(hint, pattern);
+  await page.locator('#setTabBar [data-set-tab="data"]').click();
+  assert(await page.locator('#dataSettingsHint').isVisible());
+  assert.match(await page.locator('#dataSettingsHint').textContent(), /默认/);
+  assert.match(await page.locator('#dataSettingsHint').textContent(), /开始|使用/);
+  assert.equal((await page.locator('#openUserMdBtn .optional-label').textContent()).trim(), '可选');
+  assert(await page.locator('#openUserMdBtn .optional-label').isVisible());
+  assert.equal(await page.locator('.optional-label input, .optional-label select, .optional-label textarea').count(), 0, '可选标签不是新增必填控件');
+  await page.locator('#saveSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+  assert.deepEqual(await readOptional(), defaults, '不填写可选设置也能保存，默认值不变');
+  await openSettings(page);
+  await configureChat(page, localA('/optional/v1'), 'optional-fixture-key', 'fixture-chat-model');
+  await page.locator('#saveSettingsBtn').click();
+  await page.locator('#settingsModal.show').waitFor({ state: 'hidden' });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => typeof document.getElementById('openSettingsBtn')?.onclick === 'function');
+  assert.deepEqual(await readOptional(), defaults, '仅提交必需的对话三元组，不改变可选项默认值');
+  const stored = await page.evaluate(async () => {
+    const { runtime } = await import('/js/state.js');
+    const { baseUrl, apiKey, model } = runtime.state.settings;
+    return { baseUrl, apiKey, model };
+  });
+  assert.deepEqual(stored, { baseUrl: localA('/optional/v1'), apiKey: 'optional-fixture-key', model: 'fixture-chat-model' });
+  const response = page.waitForResponse(r => r.url() === localA('/optional/v1/chat/completions'));
+  await page.locator('#chatInput').fill('只配对话即可开始');
+  await page.locator('#sendBtn').click();
+  await response;
+  await page.waitForFunction(async () => !(await import('/js/state.js')).runtime.isBusy);
+  assert(requests.some(r => r.path === '/optional/v1/chat/completions'
+    && r.authorization === 'Bearer optional-fixture-key' && JSON.parse(r.body).model === 'fixture-chat-model'));
+});
+
+await runCase('widget more menu interactions preserve frames and state', {
+  fixtures: [capacitorFixture],
+  scope: '真实模板/更多/源码/上移/刷新/移除 UI；关闭自动回应以隔离菜单测试，返回键通过既有 Capacitor fixture 模拟，非真实 Android'
+}, async page => {
+  await page.evaluate(async () => { (await import('/js/state.js')).runtime.state.settings.autoReact = false; });
+  await page.locator('.tab-btn[data-tab="1"]').click();
+  await page.locator('.board-tpl-fold > summary').click();
+  await page.locator('#boardTplBar [data-board-tpl="todo"]').click();
+  const todoId = await page.locator('#widgetList .widget-card').first().getAttribute('data-widget-card');
+  await page.locator('#boardTplBar [data-board-tpl="saving"]').click();
+  const savingId = await page.locator('#widgetList .widget-card').first().getAttribute('data-widget-card');
+  const todo = page.locator(`[data-widget-card="${todoId}"]`);
+  const saving = page.locator(`[data-widget-card="${savingId}"]`);
+  const todoFrame = page.frameLocator(`[data-widget-card="${todoId}"] iframe`);
+  await todoFrame.locator('#inp').fill('菜单状态哨兵');
+  await todoFrame.locator('#addB').click();
+  await page.waitForFunction(async id => (await import('/js/state.js')).runtime.state.widgetStates[id]?.items?.some(i => i.t === '菜单状态哨兵'), todoId);
+  const savedState = await page.evaluate(async id => (await import('/js/state.js')).runtime.state.widgetStates[id], todoId);
+  const frameHandle = await todo.locator('iframe').elementHandle();
+  const frame = await frameHandle.contentFrame();
+  await frame.evaluate(() => { window.__menuFrameSentinel = 'same-document'; });
+  const assertFrameUnchanged = async () => {
+    assert(await frameHandle.evaluate((el, id) => el === document.querySelector(`[data-widget-card="${id}"] iframe`), todoId), '开合菜单不替换 iframe');
+    assert.equal(await frame.evaluate(() => window.__menuFrameSentinel), 'same-document', '开合菜单不重载 iframe 文档');
+  };
+  const more = card => card.locator('details.widget-actions > summary.widget-more-btn');
+  const openMore = async card => {
+    await more(card).click();
+    assert(await card.locator('details.widget-actions').evaluate(el => el.open));
+  };
+  for (const card of [todo, saving]) {
+    assert(await more(card).isVisible());
+    assert.deepEqual(await card.locator('.widget-actions > .widget-action-menu > [data-act]').evaluateAll(buttons => buttons.map(b => b.dataset.act)), ['up', 'code', 'reload', 'del']);
+    for (const act of ['up', 'code', 'reload', 'del']) assert.equal(await card.locator(`[data-act="${act}"]`).isVisible(), false, '关闭时仅摘要常显');
+  }
+  await openMore(saving);
+  assert.equal(await saving.locator('[data-act="up"]').isVisible(), false, '首卡隐藏上移');
+  for (const act of ['code', 'reload', 'del']) assert(await saving.locator(`[data-act="${act}"]`).isVisible());
+  await more(saving).click();
+  assert.equal(await saving.locator('.widget-actions').evaluate(el => el.open), false, '再次点击摘要折叠');
+  await openMore(saving);
+  await openMore(todo);
+  assert.equal(await saving.locator('.widget-actions').evaluate(el => el.open), false, '展开另一张卡时互斥关闭');
+  await todo.locator('[data-act="code"]').focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.widget-actions[open]').count(), 0);
+  assert(await more(todo).evaluate(el => el === document.activeElement), 'Escape 恢复到摘要焦点');
+  await openMore(todo);
+  await todo.locator('.widget-title').click();
+  assert.equal(await page.locator('.widget-actions[open]').count(), 0, '点击菜单外的同卡标题也关闭菜单');
+  await openMore(todo);
+  await page.locator('#boardTabLabel').click();
+  assert.equal(await page.locator('.widget-actions[open]').count(), 0, '点击卡片外关闭菜单');
+  await openMore(todo);
+  // 直接走切页接口，避免 document 外部点击监听掩盖切页关闭缺失。
+  await page.evaluate(async () => (await import('/js/ui-bridge.js')).ui.switchPage(0));
+  assert.equal(await page.locator('.widget-actions[open]').count(), 0, '切页关闭菜单');
+  await page.locator('.tab-btn[data-tab="1"]').click();
+  await openMore(todo);
+  await todo.locator('[data-act="reload"]').focus();
+  await page.evaluate(() => window.__fireCap('backButton', {}));
+  assert.equal(await page.locator('.widget-actions[open]').count(), 0, '返回键优先关闭更多菜单');
+  assert(await more(todo).evaluate(el => el === document.activeElement), '返回键恢复摘要焦点');
+  assert.equal(await page.locator('.tab-btn.active').getAttribute('data-tab'), '1', '返回键关闭菜单不切页');
+  assert.equal(await page.evaluate(() => window.__cap.exits), 0, '返回键关闭菜单不退出应用');
+  await assertFrameUnchanged();
+  await openMore(todo);
+  await todo.locator('[data-act="code"]').click();
+  await page.locator('#codeModal.show').waitFor();
+  assert.match(await page.locator('#codePreview').textContent(), /CompanionBridge/);
+  assert.equal(await page.locator('.widget-actions[open]').count(), 0);
+  await page.locator('#closeCodeBtn').click();
+  await assertFrameUnchanged();
+  await openMore(todo);
+  await todo.locator('[data-act="up"]').click();
+  assert.equal(await page.locator('#widgetList .widget-card').first().getAttribute('data-widget-card'), todoId);
+  await openMore(todo);
+  assert.equal(await todo.locator('[data-act="up"]').isVisible(), false, '上移后的首卡隐藏上移');
+  await more(todo).click();
+  // 上移可能重排 iframe；仅把随后显式刷新的文档作为观察对象。
+  await todoFrame.locator('#list').getByText('菜单状态哨兵').waitFor();
+  const reloadFrame = await (await todo.locator('iframe').elementHandle()).contentFrame();
+  await reloadFrame.evaluate(() => { window.__reloadSentinel = 'before-reload'; });
+  await openMore(todo);
+  const navigated = page.waitForEvent('framenavigated', { predicate: candidate => candidate === reloadFrame });
+  await todo.locator('[data-act="reload"]').click();
+  await navigated;
+  await todoFrame.locator('#list').getByText('菜单状态哨兵').waitFor();
+  assert.equal(await reloadFrame.evaluate(() => window.__reloadSentinel), undefined, '显式刷新确实重载 iframe');
+  assert.deepEqual(await page.evaluate(async id => (await import('/js/state.js')).runtime.state.widgetStates[id], todoId), savedState, '刷新不清空组件保存状态');
+  await openMore(todo);
+  await todo.locator('[data-act="del"]').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.locator('#appDialogCancelBtn').click();
+  assert.equal(await todo.count(), 1, '取消移除保留组件');
+  assert.deepEqual(await page.evaluate(async id => (await import('/js/state.js')).runtime.state.widgetStates[id], todoId), savedState);
+  await openMore(todo);
+  await todo.locator('[data-act="del"]').click();
+  await page.locator('#appDialogBackdrop.show').waitFor();
+  await page.locator('#appDialogConfirmBtn').click();
+  await todo.waitFor({ state: 'detached' });
+  assert(await page.evaluate(async id => {
+    const { runtime } = await import('/js/state.js');
+    return !runtime.state.widgets.some(w => w.id === id) && !Object.hasOwn(runtime.state.widgetStates, id);
+  }, todoId), '确认移除才删除组件和其状态');
 });
 
 await runCase('SS-02 privacy lock: pure keyboard, inert, focus, repeat lifecycle', {
@@ -809,9 +972,9 @@ await runCase('SS-04 failed backup keeps all drafts uncommitted; role switch bou
   await page.locator('#appDialogBackdrop.show').waitFor();
   await page.locator('#appDialogConfirmBtn').click();
   await page.locator('#companionHomeModal.show').waitFor({ state: 'hidden' });
-  await openCompanionMenu(page);
-  await page.locator('#charQuickMenu .char-quick-item').filter({ hasText: '新建 / 管理伴侣角色' }).click();
+  await page.locator('#newCharacterBtn').click();
   await page.locator('#characterCreateModal.show').waitFor();
+  assert.equal(await page.locator('#charQuickMenu.show').count(), 0, '放弃主页草稿后直接从顶栏新建');
   await page.locator('#charTplPicker [data-char-tpl]').first().click();
   await page.waitForFunction(async oldId => {
     const { runtime } = await import('/js/state.js');

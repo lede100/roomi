@@ -239,7 +239,7 @@ export function initProfileUI(ctx, character) {
   document.addEventListener('keydown',e=>{
     if(e.key!=='Escape'||$('appDialogBackdrop')?.classList.contains('show'))return;
     if(editorModal.classList.contains('show')){e.preventDefault();void closeEditor();}
-    else if(home.classList.contains('show') && ![...document.querySelectorAll('.modal-backdrop.show')].some(el=>!['companionEditModal','characterCreateModal'].includes(el.id))){e.preventDefault();void close();}
+    else if([home,$('companionEditModal'),$('characterCreateModal')].some(el=>el.classList.contains('show')) && ![...document.querySelectorAll('.modal-backdrop.show')].some(el=>!['companionEditModal','characterCreateModal'].includes(el.id))){e.preventDefault();void close();}
   });
   hydrateIcons();initSegmentedControls();
   controller={open,close,edit,closeEditor};

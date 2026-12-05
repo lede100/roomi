@@ -139,6 +139,7 @@ function applyTrackOffset(page, dragDeltaPx = 0) {
 function switchPage(page, highlightWidgetId) {
   runtime.currentPage = page;
   ui.closeAttachMenu?.();
+  ui.closeWidgetMenus?.();
   if (viewport.scrollLeft !== 0) viewport.scrollLeft = 0;
   track.classList.remove('dragging');
   applyTrackOffset(page, 0);
@@ -178,7 +179,7 @@ tabBar.querySelectorAll('.tab-btn').forEach(btn => {
 let touchStartX = 0, touchStartY = 0, isHorizDragging = false, skipSwipe = false;
 viewport.addEventListener('touchstart', e => {
   if (e.touches.length !== 1) return;
-  if (e.target.closest('.quick-bar, .board-tpl-bar, .char-bar, textarea, input, button')) {
+  if (e.target.closest('.quick-bar, .board-tpl-bar, .widget-actions, summary, textarea, input, button')) {
     skipSwipe = true;
     return;
   }
@@ -913,6 +914,7 @@ setTimeout(finishBoot, 9000);
         charQuickMenu.classList.remove('show');
         return;
       }
+      if (ui.closeWidgetMenus?.(true)) return;
       const attachMenu = document.getElementById('attachMenu');
       if (attachMenu?.classList.contains('show')) {
         // Must go through the ui hook: it also resets the internal attachOpen flag, otherwise the

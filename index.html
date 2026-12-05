@@ -25,6 +25,8 @@
           <div class="companion-meta">
             <div class="companion-name-row">
               <button type="button" class="companion-name" id="companionNameDisplay" title="打开伴侣主页"></button>
+              <button type="button" class="companion-menu-toggle" id="companionSwitcherBtn" title="切换伴侣与小群" aria-label="切换伴侣与小群" aria-controls="charQuickMenu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg></button>
+              <button type="button" class="new-character-btn" id="newCharacterBtn" title="新建角色" aria-label="新建角色">+ 新建</button>
             </div>
             <div class="companion-sub">
               <span class="heart-pill" id="affectionDisplay">♥ 68</span>
@@ -33,7 +35,6 @@
             </div>
           </div>
         </div>
-        <button type="button" class="companion-menu-toggle" id="companionSwitcherBtn" title="切换伴侣与小群" aria-label="切换伴侣与小群" aria-controls="charQuickMenu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg></button>
         <button type="button" class="mode-badge guide" id="modeBadge" title="点击去填 API Key">去填 Key · 演示中</button>
       </div>
       <div style="display:flex;align-items:center;gap:0;">
@@ -112,12 +113,6 @@
         </div>
         <div class="chat-scroll" id="chatScroll"></div>
         <button type="button" class="scroll-bottom-btn" id="scrollBottomBtn">↓ 回到底部</button>
-        <div class="quick-bar" id="quickBar">
-          <button class="chip" data-prompt="帮我做一个早睡监督打卡卡，我每次打卡你要夸我"><span data-icon="moon"></span> 早睡打卡卡</button>
-          <button class="chip" data-prompt="今晚不知道吃什么，给我现做一个美食决定转盘"><span data-icon="home"></span> 吃什么转盘</button>
-          <button class="chip" data-prompt="帮我做一个我们一起去旅行的倒计时组件"><span data-icon="clock"></span> 旅行倒计时</button>
-          <button class="chip" data-prompt="帮我做个心情玻璃罐，我点情绪就能往里丢一颗彩球"><span data-icon="cloud"></span> 心情玻璃罐</button>
-        </div>
         <div class="composer-wrap">
           <div class="sticker-drawer" id="stickerDrawer">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
@@ -212,14 +207,22 @@
       <!-- RIGHT PANE: Companion Widget Board -->
       <section class="pane pane-board">
         <div class="board-scroll" id="boardScroll">
-          <div class="board-toolbar"><span>一起布置日常</span><button class="new-widget-btn" id="askNewWidgetBtn">+ 现做一个</button></div>
+          <section class="board-create" aria-label="创建小组件">
+            <div class="board-toolbar"><span>添加小组件</span><button type="button" class="new-widget-btn" id="askNewWidgetBtn">+ 自定义</button></div>
+            <div class="quick-bar" id="quickBar">
+              <button type="button" class="chip" data-prompt="帮我做一个早睡监督打卡卡，我每次打卡你要夸我"><span data-icon="moon"></span> 早睡打卡卡</button>
+              <button type="button" class="chip" data-prompt="今晚不知道吃什么，给我现做一个美食决定转盘"><span data-icon="home"></span> 吃什么转盘</button>
+              <button type="button" class="chip" data-prompt="帮我做一个我们一起去旅行的倒计时组件"><span data-icon="clock"></span> 旅行倒计时</button>
+              <button type="button" class="chip" data-prompt="帮我做个心情玻璃罐，我点情绪就能往里丢一颗彩球"><span data-icon="cloud"></span> 心情玻璃罐</button>
+            </div>
+            <details class="board-tpl-fold"><summary>直接添加模板</summary><div class="board-tpl-bar" id="boardTplBar">
+              <button type="button" class="board-tpl-chip" data-board-tpl="period"><span data-icon="calendar"></span>贴心小日历</button>
+              <button type="button" class="board-tpl-chip" data-board-tpl="todo"><span data-icon="checkSquare"></span>共享小清单</button>
+              <button type="button" class="board-tpl-chip" data-board-tpl="saving"><span data-icon="heart"></span>存钱小目标</button>
+              <button type="button" class="board-tpl-chip" data-board-tpl="dice"><span data-icon="sparkles"></span>今天听谁的</button>
+            </div></details>
+          </section>
           <div id="widgetList" class="muse-widget-list"></div>
-          <details class="board-tpl-fold"><summary>从模板快速做一个</summary><div class="board-tpl-bar" id="boardTplBar">
-            <button type="button" class="board-tpl-chip" data-board-tpl="period"><span data-icon="calendar"></span>贴心小日历</button>
-            <button type="button" class="board-tpl-chip" data-board-tpl="todo"><span data-icon="checkSquare"></span>共享小清单</button>
-            <button type="button" class="board-tpl-chip" data-board-tpl="saving"><span data-icon="heart"></span>存钱小目标</button>
-            <button type="button" class="board-tpl-chip" data-board-tpl="dice"><span data-icon="sparkles"></span>今天听谁的</button>
-          </div></details>
         </div>
       </section>
     </div>
@@ -246,12 +249,13 @@
       <div class="set-pane active" data-set-pane="model">
         <div class="model-subtabs" id="modelSubTabBar">
           <button type="button" class="model-subtab active" data-model-tab="chat">对话</button>
-          <button type="button" class="model-subtab" data-model-tab="img">拍照</button>
-          <button type="button" class="model-subtab" data-model-tab="tts">语音</button>
+          <button type="button" class="model-subtab" data-model-tab="img">拍照 <span class="optional-label">可选</span></button>
+          <button type="button" class="model-subtab" data-model-tab="tts">语音 <span class="optional-label">可选</span></button>
         </div>
 
         <!-- 对话子屏 -->
         <div class="model-subpane active" data-model-pane="chat">
+          <p class="settings-intro" id="modelSetupHint">连接 AI 只需配置对话接口的地址、Key 和模型，其他可稍后设置；不配置也可先体验离线演示。</p>
           <div class="field">
             <label>接口服务商</label>
             <div class="presets preset-scroll" id="providerPicker">
@@ -295,8 +299,8 @@
 
           <details class="set-accordion" id="accModelTuning">
             <summary>
-              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">模型进阶调优</span></span>
-              <span class="acc-badge" id="accModelTuningBadge">默认思考 · 省流 · 0.78</span>
+              <span class="acc-left"><span class="acc-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span><span class="acc-title">模型进阶调优 <span class="optional-label">可选</span></span></span>
+              <span class="acc-badge" id="accModelTuningBadge">默认思考 · 推荐 · 0.78</span>
             </summary>
             <div class="acc-body">
               <div class="field">
@@ -505,7 +509,8 @@
 
       <!-- Tab 3: Data -->
       <div class="set-pane" data-set-pane="data">
-        <button type="button" class="muse-user-card" id="openUserMdBtn"><span data-icon="idCard"></span><span><strong>我的档案</strong><small>USER.md · 让每位伴侣更了解你</small></span><span data-icon="chevronRight"></span></button>
+        <p class="settings-intro" id="dataSettingsHint">以下设置均可稍后调整，保持默认即可开始聊天。</p>
+        <button type="button" class="muse-user-card" id="openUserMdBtn"><span data-icon="idCard"></span><span><strong>我的档案 <span class="optional-label">可选</span></strong><small>USER.md · 让每位伴侣更了解你</small></span><span data-icon="chevronRight"></span></button>
         <label class="toggle-row"><span>冷启动时自动采纳记忆提案</span><input id="cfgCuratorAutoMerge" type="checkbox" /></label>
         <details class="set-accordion data-card" id="accAppearance">
           <summary>

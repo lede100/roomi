@@ -267,8 +267,8 @@ html, body {
   background: var(--green); border: 2px solid var(--avatar-ring);
 }
 .companion-meta { min-width: 0; }
-.companion-name-row { display: flex; align-items: center; gap: 6px; }
-.companion-name { font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.companion-name-row { display: flex; align-items: center; gap: 2px; }
+.companion-name { min-width: 0; font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mode-badge {
   font-size: 10px; font-weight: 500; padding: 2px 8px; border-radius: 999px;
   background: var(--surface-muted); color: var(--text-muted);
@@ -284,9 +284,8 @@ html, body {
   background: var(--green-soft); color: var(--green);
   border-color: rgba(16, 185, 129, 0.28);
 }
-/* v1.3.1 #1/#5：窄屏直接藏掉徽标（元素保留，JS 仍引用它；设置页齿轮才是填 Key 入口），
-   把横向空间全让给角色名和状态文案，避免「唐..」和状态被压掉 */
-@media (max-width: 380px) {
+/* 窄屏优先留出角色名、切换与新建的操作空间。 */
+@media (max-width: 480px) {
   .mode-badge { display: none; }
 }
 .companion-sub {
@@ -294,7 +293,8 @@ html, body {
   display: flex; align-items: center; gap: 6px;
   white-space: nowrap; flex-shrink: 0;
 }
-.heart-pill { color: var(--blue); font-weight: 500; }
+.companion-sub #moodDisplay { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.heart-pill { flex-shrink: 0; color: var(--blue); font-weight: 500; }
 
 .icon-btn {
   /* v1.3.0 S1：触摸热区提到 44×44（顶栏因此高 10px，属预期），图标视觉尺寸单独收敛到 20px */
@@ -748,14 +748,12 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
 
 /* Quick Prompt Chips */
 .quick-bar {
-  display: flex; gap: 7px; overflow-x: auto;
-  padding: 6px 14px 8px; flex-shrink: 0;
-  background: transparent;
-  scrollbar-width: none;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  padding: 0; background: transparent;
 }
-.quick-bar::-webkit-scrollbar { display: none; }
 .chip {
-  flex-shrink: 0; font-size: 12px; color: var(--text-2);
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; min-height: 36px; font-size: 12px; color: var(--text-2);
   background: var(--surface); border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 var(--glass-rim);
   backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
@@ -923,10 +921,9 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
   font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; cursor: pointer; flex-shrink: 0;
 }
 .board-tpl-bar {
-  display: flex; gap: 6px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; flex-shrink: 0;
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0; flex-shrink: 0;
 }
-/* v1.4.2 R-11：模板 chip 默认折叠，首屏只留「从模板快速做一个」，减少视觉噪音 */
-.board-tpl-fold { margin: 2px 0 8px; }
+.board-tpl-fold { margin: 2px 0 0; }
 .board-tpl-fold > summary {
   list-style: none; cursor: pointer; font-size: 11.5px; color: var(--text-muted);
   padding: 4px 2px; user-select: none;
@@ -1007,10 +1004,11 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
 .new-widget-btn:hover { filter: brightness(0.94); }
 
 .widget-card {
+  position: relative; z-index: 0;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  overflow: hidden;
+  overflow: visible;
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-sm);
   backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   animation: popIn 0.22s ease;
@@ -1019,16 +1017,34 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
   border-color: var(--blue);
   box-shadow: inset 0 1px 0 var(--glass-rim), 0 0 0 3px var(--blue-border);
 }
+.widget-card:has(.widget-actions[open]) { z-index: 2; }
 .widget-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
   background: var(--surface-muted);
 }
 .widget-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .widget-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); flex-shrink: 0; }
 .widget-title { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.widget-actions { display: flex; gap: 2px; }
+.widget-actions { position: relative; flex-shrink: 0; margin-left: 8px; }
+.widget-more-btn {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 44px; min-height: 36px; padding: 4px 7px; border-radius: 8px;
+  list-style: none; color: var(--text-2); font-size: 12px; cursor: pointer;
+}
+.widget-more-btn::-webkit-details-marker { display: none; }
+.widget-actions[open] > .widget-more-btn { background: var(--surface); color: var(--blue); }
+.widget-action-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 5;
+  display: flex; flex-direction: column; gap: 2px; min-width: 132px; padding: 6px;
+  border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--surface-elevated); box-shadow: var(--shadow-float);
+}
+.widget-actions:not([open]) > .widget-action-menu { display: none; }
+.widget-action-menu .mini-btn { min-height: 36px; padding: 7px 10px; text-align: left; font-size: 12px; color: var(--text); }
+.widget-action-menu .mini-btn.danger { color: var(--red); }
 .mini-btn {
   border: none; background: transparent; color: var(--text-dim);
   font-size: 11px; padding: 4px 7px; border-radius: 7px; cursor: pointer;
@@ -1037,9 +1053,12 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
 .mini-btn.danger:hover { background: rgba(239, 68, 68, 0.14); color: var(--red); }
 .widget-frame {
   width: 100%; border: none; display: block;
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
   background: transparent;
   transition: height 0.2s ease;
 }
+.widget-card:has(.widget-err-bar) .widget-frame { border-radius: 0; }
+.widget-err-bar { border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px); }
 
 .empty-board {
   text-align: center; padding: 44px 20px; color: var(--text-muted);
@@ -1348,9 +1367,9 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
 
 /* Quick Header Character Switcher */
 .companion-switcher {
-  display: inline-flex; align-items: center; gap: 9px;
+  display: inline-flex; align-items: center; gap: 7px;
   min-width: 0; /* v1.3.0 S1：flex 链上必须允许收缩，否则 .companion-name 的省略号不生效 */
-  padding: 2px; text-align: left;
+  text-align: left;
 }
 .companion-switcher .avatar { border: none; padding: 0; cursor: pointer; font-family: inherit; }
 .companion-switcher .companion-name { border: none; padding: 0; background: transparent; cursor: pointer; text-align: left; font-family: inherit; }
@@ -1360,8 +1379,16 @@ button:focus-visible { outline: 2px solid var(--blue-border); outline-offset: 1p
   border: none; border-radius: 10px; background: transparent; color: var(--text-muted);
   cursor: pointer; transition: background 0.16s;
 }
-.companion-menu-toggle:hover { background: var(--surface-muted); }
 .companion-menu-toggle svg { width: 16px; height: 16px; }
+.new-character-btn {
+  flex-shrink: 0; min-height: 36px; padding: 4px 6px; margin-left: 2px;
+  border: none; border-radius: 8px; background: var(--blue-soft); color: var(--blue);
+  font-family: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+@media (hover: hover) {
+  .companion-menu-toggle:hover { background: var(--surface-muted); }
+  .new-character-btn:hover { background: var(--blue-bubble); }
+}
 .char-quick-menu {
   position: absolute; top: calc(58px + var(--safe-top)); left: 12px;
   min-width: 210px; max-width: 270px; z-index: 48;
@@ -3038,9 +3065,11 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); ou
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 #settingsModal .modal-sheet { height: 82dvh; max-height: 82dvh; min-height: 0; }
 #settingsModal .settings-scroll-body { scrollbar-gutter: stable; }
-.board-toolbar { display: flex; justify-content: space-between; align-items: center; padding: 5px 2px 18px; color: var(--text-muted); font-size: 12px; }
-.muse-widget-list { display: flex; flex-direction: column; gap: 14px; }
-.board-tpl-fold { margin-top: 22px; }
+.settings-intro { margin: 0 0 14px; color: var(--text-2); font-size: 12px; line-height: 1.6; }
+.optional-label { display: inline-block; margin-left: 3px; padding: 1px 5px; border-radius: 5px; background: var(--surface-muted); color: var(--text-muted); font-size: 10px; font-weight: 400; line-height: 1.5; vertical-align: middle; white-space: nowrap; }
+.board-create { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.board-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 2px; color: var(--text-2); font-size: 12px; }
+.muse-widget-list { display: flex; flex-direction: column; gap: 12px; }
 .board-tpl-chip { display: inline-flex; align-items: center; gap: 6px; }
 .muse-fullscreen { position: fixed; inset: 0; z-index: 60; height: var(--app-height, 100dvh); background: var(--bg); color: var(--text); display: none; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .muse-fullscreen.show { display: block; }

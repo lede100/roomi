@@ -1,7 +1,8 @@
 {
   "name": "roomi",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "private": true,
+  "type": "module",
   "description": "Roomi - AI Companion Chat & Sandboxed Widget Space",
   "scripts": {
     "cap:sync": "npx cap sync android",
@@ -23,7 +24,7 @@
     "test:modules": "node --experimental-vm-modules scripts/check-modules.mjs",
     "test:v170-network:node": "node scripts/test-network-v170.mjs --node-only",
     "test:node": "npm run test:modules && npm run test && npm run test:dom && npm run test:episodes && npm run test:budget && npm run test:fixes && npm run test:v151 && npm run test:v152 && npm run test:v170-network:node && npm run test:v2-workspace && npm run test:v2-tools && npm run test:v2-images",
-    "test:all": "npm run test && npm run test:dom && npm run test:episodes && npm run test:budget && npm run test:fixes && npm run test:v151 && npm run test:v152 && npm run test:v170-storage && npm run test:v170-settings && npm run test:v170-lifecycle && npm run test:v170-network && npm run test:v2-workspace && npm run test:v2-tools && npm run test:v2-images && npm run test:browser"
+    "test:all": "npm run test:modules && npm run test && npm run test:dom && npm run test:episodes && npm run test:budget && npm run test:fixes && npm run test:v151 && npm run test:v152 && npm run test:v170-storage && npm run test:v170-settings && npm run test:v170-lifecycle && npm run test:v170-network && npm run test:v2-workspace && npm run test:v2-tools && npm run test:v2-images && npm run test:browser"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
